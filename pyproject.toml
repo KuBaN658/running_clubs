@@ -1,7 +1,20 @@
 [project]
 name = "data-analysis"
 version = "0.1.0"
-description = "Add your description here"
-readme = "README.md"
+description = "Scraper for public race results on results.runc.run"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "beautifulsoup4>=4.12",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+runc-scrape = "runc_scraper.cli:main"
+runc-mart = "runc_scraper.mart:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["runc_scraper"]
