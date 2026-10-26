@@ -11,3 +11,5 @@ wheels/
 
 # Scraped results
 data/
+
+.DS_Store

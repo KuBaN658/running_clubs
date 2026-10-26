@@ -29,6 +29,9 @@ from runc_scraper.parse import (
     result_page_url,
 )
 
+# Протокол этой эстафеты стабильно отвечает HTTP 500 и обрывает обход.
+SKIP_SLUGS = frozenset({"mm_stud_relay_24"})
+
 
 def scrape(
     conn: sqlite3.Connection,
@@ -42,6 +45,9 @@ def scrape(
 ) -> None:
     page_size = min(page_size, 1000)
     for race in _races(client, event_slug):
+        if race.slug in SKIP_SLUGS:
+            print(f"{race.slug}: страница отвечает ошибкой, пропуск")
+            continue
         try:
             overview_html = client.get_text(race.source_url or overview_url(race.slug))
         except NotFound:

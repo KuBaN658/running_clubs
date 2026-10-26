@@ -14,7 +14,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Собрать публичные результаты results.runc.run")
     parser.add_argument("--event", help="Slug одного старта, например big_run_fest_2026")
     parser.add_argument("--db", default="data/runc.sqlite", help="Путь к файлу SQLite")
-    parser.add_argument("--delay", type=float, default=0.1, help="Пауза между запросами, секунды")
+    parser.add_argument("--delay", type=float, default=0.01, help="Пауза между запросами, секунды")
     parser.add_argument(
         "--refresh-days",
         type=int,
