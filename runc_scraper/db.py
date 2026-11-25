@@ -75,6 +75,8 @@ CREATE INDEX IF NOT EXISTS idx_events_event_date ON events(event_date);
 CREATE INDEX IF NOT EXISTS idx_events_parsed_at ON events(parsed_at);
 CREATE INDEX IF NOT EXISTS idx_results_event_id ON results(event_id);
 CREATE INDEX IF NOT EXISTS idx_results_name ON results(name);
+CREATE INDEX IF NOT EXISTS idx_results_club ON results(club);
+CREATE INDEX IF NOT EXISTS idx_results_club_name ON results(club, name);
 CREATE INDEX IF NOT EXISTS idx_splits_result_id ON splits(result_id);
 """
 

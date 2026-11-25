@@ -6,11 +6,15 @@ requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.12",
     "httpx>=0.27",
+    "openpyxl>=3.1.5",
+    "xlrd>=2.0.2",
 ]
 
 [project.scripts]
 runc-scrape = "runc_scraper.cli:main"
 runc-mart = "runc_scraper.mart:main"
+runc-readable = "runc_scraper.readable:main"
+runc-import = "runc_scraper.import_xls:main"
 
 [build-system]
 requires = ["hatchling"]
