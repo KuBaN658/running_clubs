@@ -11,6 +11,7 @@ from runc_scraper.parse import (
     parse_race_list,
     parse_ru_date,
 )
+from runc_scraper.titles import normalize_race_title
 
 FIXTURES = Path("/tmp/runc-html")
 
@@ -131,6 +132,26 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(parse_clock("3:05:12"), 11112)
         self.assertIsNone(parse_clock("-"))
 
+    def test_race_title_normalization(self) -> None:
+        cases = {
+            "Абсолют Московский Марафон": "Московский марафон",
+            "СберПрайм Московский Марафон 10 км": "Московский марафон",
+            "Московский Марафон 42,2 км": "Московский марафон",
+            "Московский полумарафон 21,1 км": "Московский полумарафон",
+            "Ак Барс Банк Казанский марафон 2024": "Казанский марафон",
+            "СберПрайм Казанский марафон 2026": "Казанский марафон",
+            "СберПрайм марафон «Белые ночи»": "Марафон «Белые Ночи»",
+            "Cтуденческая эстафета в рамках СберПрайм марафон «Белые ночи»":
+                "Cтуденческая эстафета в рамках марафона «Белые ночи»",
+            'Cтуденческая эстафета в рамках СберПрайм "Московского Марафона"':
+                "Cтуденческая эстафета в рамках Московского Марафона",
+            'Кросс "Лисья Гора"': "Кросс «Лисья гора»",
+            "Соревнования «Скорость»_": "Соревнования «Скорость»",
+        }
+        for original, expected in cases.items():
+            with self.subTest(original=original):
+                self.assertEqual(normalize_race_title(original), expected)
+
     def test_distance_labels(self) -> None:
         self.assertEqual(parse_distance_label("10 км"), (10.0, "run"))
         self.assertEqual(parse_distance_label("21,1 км"), (21.1, "run"))
@@ -157,6 +178,11 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(races[1].start_date, "2026-02-21")
         self.assertEqual(races[1].end_date, "2026-02-22")
         header = parse_event_page(EVENT_HTML)
+        self.assertEqual(header.title, "БОЛЬШОЙ ФЕСТИВАЛЬ БЕГА")
+        sponsored = parse_event_page(
+            EVENT_HTML.replace("БОЛЬШОЙ ФЕСТИВАЛЬ БЕГА", "СберПрайм Московский Марафон 10 км")
+        )
+        self.assertEqual(sponsored.title, "Московский марафон")
         self.assertEqual(header.city, "Москва")
         self.assertEqual(
             [item.source_distance_id for item in header.distances],

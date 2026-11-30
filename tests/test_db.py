@@ -112,6 +112,39 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(same_event, event_id)
             conn.close()
 
+    def test_upsert_normalizes_race_and_event_titles(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            conn = connect(Path(folder) / "runc.sqlite")
+            race_id = upsert_race(
+                conn,
+                slug="moscow_marathon_10_km2026",
+                title="СберПрайм Московский Марафон 10 км",
+                city="Москва",
+                start_date="2026-09-20",
+                end_date=None,
+                source_url="https://results.runc.run/event/moscow_marathon_10_km2026/overview/",
+            )
+            event_id = upsert_event(
+                conn,
+                race_id=race_id,
+                source_distance_id=600,
+                title="СберПрайм Московский Марафон 10 км",
+                event_date="2026-09-20",
+                city="Москва",
+                distance_km=10,
+                distance_label="10 км",
+                discipline="run",
+            )
+            race_title = conn.execute(
+                "SELECT title FROM races WHERE id = ?", (race_id,)
+            ).fetchone()["title"]
+            event_title = conn.execute(
+                "SELECT title FROM events WHERE id = ?", (event_id,)
+            ).fetchone()["title"]
+            self.assertEqual(race_title, "Московский марафон")
+            self.assertEqual(event_title, "Московский марафон")
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

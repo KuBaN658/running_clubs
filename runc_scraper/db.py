@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from runc_scraper.titles import normalize_race_title
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS races (
     id INTEGER PRIMARY KEY,
@@ -105,6 +107,7 @@ def upsert_race(
     end_date: str | None,
     source_url: str,
 ) -> int:
+    title = normalize_race_title(title)
     row = conn.execute(
         """
         INSERT INTO races (slug, title, city, start_date, end_date, source_url, discovered_at)
@@ -134,6 +137,7 @@ def upsert_event(
     distance_label: str,
     discipline: str,
 ) -> int:
+    title = normalize_race_title(title)
     row = conn.execute(
         """
         INSERT INTO events (

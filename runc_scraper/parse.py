@@ -9,6 +9,8 @@ from urllib.parse import unquote, urljoin
 
 from bs4 import BeautifulSoup
 
+from runc_scraper.titles import normalize_race_title
+
 BASE_URL = "https://results.runc.run"
 DEFAULT_PAGE_SIZE = 10
 
@@ -258,7 +260,9 @@ def parse_race_list(html: str) -> list[RaceSummary]:
         if slug in seen:
             continue
         seen.add(slug)
-        title = _text(anchor.select_one(".results-races__item-info-name")) or slug
+        title = normalize_race_title(
+            _text(anchor.select_one(".results-races__item-info-name")) or slug
+        )
         start_date, end_date = parse_ru_date(_text(anchor.select_one(".results-races__item-info-date")))
         races.append(
             RaceSummary(
@@ -276,7 +280,9 @@ def parse_race_list(html: str) -> list[RaceSummary]:
 
 def parse_event_page(html: str, fallback_label: str | None = None) -> EventHeader:
     soup = BeautifulSoup(html, "html.parser")
-    title = _text(soup.select_one("h1.header-results-race__heading"))
+    title = normalize_race_title(
+        _text(soup.select_one("h1.header-results-race__heading"))
+    )
     start_date, end_date, city, subtitle = _header_meta(
         _text(soup.select_one(".header-results-race__date"))
     )
