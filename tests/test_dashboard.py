@@ -1,0 +1,132 @@
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from dashboard.build import build_dashboard, needs_build
+from dashboard.normalize import (
+    ClubNormalizer,
+    base_category,
+    classify_kind,
+    cluster_birth_years,
+    distance_key,
+    parse_distance,
+    stage_of,
+)
+from runc_scraper.db import connect, upsert_event, upsert_finisher, upsert_race
+
+
+class NormalizationTests(unittest.TestCase):
+    def test_fox_hill_age_ranges_keep_distance(self) -> None:
+        self.assertEqual(parse_distance("6 км (Ж20-22, Ж23-34)", None), 6)
+        self.assertEqual(parse_distance("8 км (М20-22, М23-34)", None), 8)
+        self.assertEqual(base_category("6 км (Ж20-22, Ж23-34)"), "")
+        self.assertEqual(base_category("6 км (М35+)"), "")
+
+    def test_relay_legs_are_converted_to_total_distance(self) -> None:
+        self.assertEqual(parse_distance("Эстафета 4 х 1 км", 1), 4)
+
+    def test_standard_distances_are_aligned(self) -> None:
+        self.assertEqual(distance_key(21.0975), "21.1")
+        self.assertEqual(distance_key(21.1), "21.1")
+        self.assertEqual(distance_key(42.195), "42.2")
+
+    def test_team_and_mislabeled_individual_relays_are_separated(self) -> None:
+        self.assertEqual(classify_kind("relay", total=60, with_age=0, with_gender=0), "relay")
+        self.assertEqual(classify_kind("relay", total=100, with_age=99, with_gender=100), "run")
+
+    def test_stage_and_competition_category(self) -> None:
+        self.assertEqual(stage_of("60 м финал (жен.)"), "final")
+        self.assertEqual(stage_of("60 м отборочный (жен.)"), "qualification")
+        self.assertEqual(stage_of("60 м полуфинал (жен.)"), "semifinal")
+        self.assertEqual(base_category("60 м финал (жен.)"), base_category("60 м отборочный (жен.)"))
+
+    def test_club_aliases_are_conservative(self) -> None:
+        normalizer = ClubNormalizer(Path("dashboard/club_aliases.json"))
+        first, _ = normalizer.normalize("RUNLABClub")
+        second, _ = normalizer.normalize("Беговой клуб Runlab")
+        unrelated, _ = normalizer.normalize("Runlab Moscow")
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, unrelated)
+
+    def test_birth_year_intervals_join_one_person_and_split_disjoint_people(self) -> None:
+        one = cluster_birth_years([(1, 2025, 30), (2, 2026, 31)])
+        self.assertEqual(len(one), 1)
+        self.assertEqual(one[0][0], 1994)
+        two = cluster_birth_years([(1, 2025, 45), (2, 2025, 25)])
+        self.assertEqual(len(two), 2)
+
+
+class DashboardBuildTests(unittest.TestCase):
+    def test_build_selects_final_and_normalizes_event_types(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source.sqlite"
+            cache = root / "cache.sqlite"
+            connection = connect(source)
+            race_id = upsert_race(
+                connection,
+                slug="speed",
+                title="Скорость",
+                city="Москва",
+                start_date="2026-11-21",
+                end_date=None,
+                source_url="https://results.runc.run/event/speed/overview/",
+            )
+            qualification = upsert_event(
+                connection, race_id=race_id, source_distance_id=1,
+                title="Скорость", event_date="2026-11-21", city="Москва",
+                distance_km=.06, distance_label="60 м отборочный (жен.)", discipline="run",
+            )
+            final = upsert_event(
+                connection, race_id=race_id, source_distance_id=2,
+                title="Скорость", event_date="2026-11-21", city="Москва",
+                distance_km=.06, distance_label="60 м финал (жен.)", discipline="run",
+            )
+            upsert_finisher(
+                connection, event_id=qualification, name="Баранова Анна", gender="F", age=26,
+                bib_number="1", country="Россия", pace_seconds=None,
+                finish_time_seconds=7, overall_place=1,
+            )
+            final_id = upsert_finisher(
+                connection, event_id=final, name="Баранова Анна", gender="F", age=26,
+                bib_number="1", country="Россия", pace_seconds=None,
+                finish_time_seconds=8, overall_place=2,
+            )
+            relay_race = upsert_race(
+                connection, slug="relay", title="Эстафета", city="Москва",
+                start_date="2026-11-22", end_date=None,
+                source_url="https://results.runc.run/event/relay/overview/",
+            )
+            relay = upsert_event(
+                connection, race_id=relay_race, source_distance_id=3,
+                title="Эстафета", event_date="2026-11-22", city="Москва",
+                distance_km=None, distance_label="Эстафета 4 х 1 км", discipline="relay",
+            )
+            upsert_finisher(
+                connection, event_id=relay, name="Команда 1", gender=None, age=None,
+                bib_number="team", country=None, pace_seconds=None,
+                finish_time_seconds=1000, overall_place=1,
+            )
+            connection.commit()
+            connection.close()
+
+            self.assertTrue(build_dashboard(source, cache, force=True))
+            self.assertFalse(needs_build(source, cache))
+            stored = sqlite3.connect(cache)
+            stored.row_factory = sqlite3.Row
+            primary = stored.execute(
+                "SELECT * FROM starts WHERE kind = 'run' AND is_primary = 1"
+            ).fetchall()
+            self.assertEqual(len(primary), 1)
+            self.assertEqual(primary[0]["result_id"], final_id)
+            self.assertEqual(primary[0]["stage"], "final")
+            team = stored.execute("SELECT * FROM starts WHERE kind = 'relay'").fetchone()
+            self.assertEqual(team["distance_km"], 4)
+            self.assertIsNone(team["athlete_id"])
+            self.assertIsNotNone(team["club_id"])
+            stored.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
