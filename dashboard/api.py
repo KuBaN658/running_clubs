@@ -179,7 +179,7 @@ class DashboardAPI:
         return {
             "summary": summary,
             "annual": annual,
-            "top_clubs": top_clubs[:15],
+            "top_clubs": top_clubs[:30],
             "demographics": demographics,
             "distances": distance_rows,
             "cohorts": self._cohorts_from_yearly(

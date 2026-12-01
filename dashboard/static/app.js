@@ -145,8 +145,8 @@
     return `<div class="kpi${accent ? " accent" : ""}"><span class="kpi-label">${esc(label)}</span><strong class="kpi-value">${esc(value)}</strong><span class="kpi-detail">${esc(detail)}</span></div>`;
   }
 
-  function card(id, title, note, {wide=false, tall=false, short=false, tag="", toolbar=""} = {}) {
-    return `<section class="card${wide ? " wide" : ""}"><div class="card-head"><h3 class="card-title">${esc(title)}</h3><div class="card-toolbar">${toolbar}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ""}</div></div><p class="chart-note">${esc(note)}</p><div class="chart${tall ? " tall" : ""}${short ? " short" : ""}" id="${esc(id)}"></div></section>`;
+  function card(id, title, note, {wide=false, tall=false, short=false, height=null, tag="", toolbar=""} = {}) {
+    return `<section class="card${wide ? " wide" : ""}"><div class="card-head"><h3 class="card-title">${esc(title)}</h3><div class="card-toolbar">${toolbar}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ""}</div></div><p class="chart-note">${esc(note)}</p><div class="chart${tall ? " tall" : ""}${short ? " short" : ""}" id="${esc(id)}"${height ? ` style="height:${Number(height)}px"` : ""}></div></section>`;
   }
 
   function plot(id, traces, layout = {}) {
