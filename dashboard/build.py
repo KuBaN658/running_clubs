@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import sqlite3
+
+from dashboard.precompute import precompute
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,7 +29,7 @@ from dashboard.normalize import (
     team_name,
 )
 
-BUILD_VERSION = 3
+BUILD_VERSION = 4
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SOURCE = ROOT / "data" / "runc.sqlite"
 DEFAULT_CACHE = ROOT / "dashboard" / ".cache" / "dashboard.sqlite"
@@ -288,7 +290,16 @@ def _build(source: Path, temporary: Path, fingerprint: str, started: datetime) -
     )
     print("Основные результаты выбраны; строим индексы и годовые срезы", flush=True)
     _aggregate(destination)
-    print("Агрегаты и индексы готовы", flush=True)
+    precompute(destination)
+    destination.execute("ANALYZE")
+    print("Агрегаты, индексы и статистики графиков готовы", flush=True)
+    years = destination.execute("SELECT MIN(year), MAX(year) FROM starts").fetchone()
+    cities = [
+        row[0]
+        for row in destination.execute(
+            "SELECT DISTINCT city FROM starts WHERE city IS NOT NULL ORDER BY city"
+        )
+    ]
     metadata = {
         "build_version": str(BUILD_VERSION),
         "source_fingerprint": fingerprint,
@@ -300,6 +311,12 @@ def _build(source: Path, temporary: Path, fingerprint: str, started: datetime) -
         "primary_rows": str(destination.execute("SELECT COUNT(*) FROM starts WHERE is_primary = 1").fetchone()[0]),
         "multi_round_rows": str(destination.execute("SELECT COUNT(*) FROM starts WHERE is_primary = 0").fetchone()[0]),
         "corrected_relay_events": str(len(corrected_events)),
+        "min_year": str(years[0]) if years[0] is not None else "",
+        "max_year": str(years[1]) if years[1] is not None else "",
+        "cities_json": json.dumps(cities, ensure_ascii=False),
+        "club_count": str(destination.execute("SELECT COUNT(*) FROM clubs").fetchone()[0]),
+        "athlete_count": str(destination.execute("SELECT COUNT(*) FROM athletes").fetchone()[0]),
+        "rows_with_club": str(destination.execute("SELECT COUNT(*) FROM starts WHERE is_primary = 1 AND club_id IS NOT NULL").fetchone()[0]),
     }
     destination.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", metadata.items())
     destination.commit()
@@ -423,9 +440,9 @@ def _aggregate(connection: sqlite3.Connection) -> None:
         CREATE INDEX ix_athlete_years ON athlete_years(athlete_id, year);
         CREATE INDEX ix_club_athlete_years ON club_athlete_years(club_id, year, athlete_id);
         CREATE INDEX ix_club_athletes ON club_athletes(club_id, first_year);
+        CREATE INDEX ix_club_athletes_pair ON club_athletes(club_id, athlete_id);
         CREATE INDEX ix_athlete_stats_starts ON athlete_stats(starts);
         CREATE INDEX ix_club_stats_starts ON club_stats(starts);
-        ANALYZE;
         """
     )
 

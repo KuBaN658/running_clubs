@@ -1,14 +1,14 @@
 from __future__ import annotations
 
+import json
 import sqlite3
-from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
-from statistics import median
 from typing import Iterator
 
 from dashboard.build import DEFAULT_CACHE, DEFAULT_SOURCE
 from dashboard.normalize import distance_display, fold
+from dashboard.precompute import unpack_numbers
 
 AGE_BANDS = ["under_18", "18_24", "25_34", "35_44", "45_54", "55_64", "65_plus", "unknown"]
 DISTANCE_GROUPS = ["sprint", "1_5", "6_12", "13_25", "26_45", "45_plus", "unknown"]
@@ -31,29 +31,26 @@ class DashboardAPI:
     def meta(self) -> dict:
         with self.connection() as connection:
             metadata = dict(connection.execute("SELECT key, value FROM meta"))
-            years = connection.execute("SELECT MIN(year), MAX(year) FROM starts").fetchone()
-            cities = [
-                row[0]
-                for row in connection.execute(
-                    "SELECT DISTINCT city FROM starts WHERE city IS NOT NULL ORDER BY city"
-                )
-            ]
-            quality = {
-                "raw_rows": int(metadata["raw_rows"]),
-                "primary_rows": int(metadata["primary_rows"]),
-                "multi_round_rows": int(metadata["multi_round_rows"]),
-                "excluded_before_start": int(metadata["excluded_before_start"]),
-                "corrected_relay_events": int(metadata["corrected_relay_events"]),
-                "clubs": connection.execute("SELECT COUNT(*) FROM clubs").fetchone()[0],
-                "athletes": connection.execute("SELECT COUNT(*) FROM athletes").fetchone()[0],
-                "rows_with_club": connection.execute(
-                    "SELECT COUNT(*) FROM starts WHERE is_primary = 1 AND club_id IS NOT NULL"
-                ).fetchone()[0],
-            }
+        min_year = metadata.pop("min_year", "")
+        max_year = metadata.pop("max_year", "")
+        cities = json.loads(metadata.pop("cities_json", "[]"))
+        club_count = int(metadata.pop("club_count", 0))
+        athlete_count = int(metadata.pop("athlete_count", 0))
+        rows_with_club = int(metadata.pop("rows_with_club", 0))
+        quality = {
+            "raw_rows": int(metadata["raw_rows"]),
+            "primary_rows": int(metadata["primary_rows"]),
+            "multi_round_rows": int(metadata["multi_round_rows"]),
+            "excluded_before_start": int(metadata["excluded_before_start"]),
+            "corrected_relay_events": int(metadata["corrected_relay_events"]),
+            "clubs": club_count,
+            "athletes": athlete_count,
+            "rows_with_club": rows_with_club,
+        }
         return {
             **metadata,
-            "min_year": years[0],
-            "max_year": years[1],
+            "min_year": int(min_year) if min_year else None,
+            "max_year": int(max_year) if max_year else None,
             "cities": cities,
             "distance_groups": DISTANCE_GROUPS,
             "age_bands": AGE_BANDS,
@@ -94,147 +91,235 @@ class DashboardAPI:
         return [dict(row) for row in rows]
 
     def overview(self, params: dict) -> dict:
-        where, values = self._where(params)
+        start, end = self._period(params)
+        kind = self._kind(params)
+        distance_group = params.get("distance_group") or "all"
+        city = params.get("city") or "all"
+        filters = (kind, distance_group, city, start, end)
         with self.connection() as connection:
-            summary = dict(
-                connection.execute(
-                    f"""
-                    SELECT COUNT(*) AS starts, COUNT(DISTINCT athlete_id) AS athletes,
-                           COUNT(DISTINCT club_id) AS clubs, COUNT(DISTINCT race_id) AS races,
-                           SUM(finish_time_seconds IS NOT NULL) AS finishes
-                    FROM starts s WHERE {where}
-                    """,
-                    values,
-                ).fetchone()
-            )
-            annual = self._fetch(
+            yearly = self._fetch(
                 connection,
-                f"""
-                SELECT year, COUNT(*) AS starts, COUNT(DISTINCT athlete_id) AS athletes,
-                       COUNT(DISTINCT club_id) AS clubs, COUNT(DISTINCT race_id) AS races
-                FROM starts s WHERE {where} GROUP BY year ORDER BY year
+                """
+                SELECT * FROM overview_yearly
+                WHERE kind = ? AND distance_group = ? AND city = ? AND year BETWEEN ? AND ?
+                ORDER BY year
                 """,
-                values,
+                list(filters),
             )
-            metric = "athletes" if params.get("club_metric") == "athletes" else "starts"
-            top_clubs = self._fetch(
+            club_rows = self._fetch(
                 connection,
-                f"""
-                SELECT c.id, c.name, COUNT(*) AS starts,
-                       COUNT(DISTINCT s.athlete_id) AS athletes
-                FROM starts s JOIN clubs c ON c.id = s.club_id
-                WHERE {where} AND s.club_id IS NOT NULL
-                GROUP BY c.id, c.name ORDER BY {metric} DESC, c.name LIMIT 15
+                """
+                SELECT s.club_id AS id, c.name, s.starts, s.athletes
+                FROM overview_clubs_yearly s
+                JOIN clubs c ON c.id = s.club_id
+                WHERE s.kind = ? AND s.distance_group = ? AND s.city = ?
+                      AND s.year BETWEEN ? AND ?
                 """,
-                values,
+                list(filters),
             )
-            demographics = self._fetch(
+            demographic_rows = self._fetch(
                 connection,
-                f"""
-                SELECT age_band, COALESCE(gender, 'unknown') AS gender,
-                       COUNT(DISTINCT athlete_id) AS athletes
-                FROM starts s WHERE {where} AND athlete_id IS NOT NULL
-                GROUP BY age_band, gender
+                """
+                SELECT age_band, gender, athletes FROM overview_demographics_yearly
+                WHERE kind = ? AND distance_group = ? AND city = ? AND year BETWEEN ? AND ?
                 """,
-                values,
+                list(filters),
             )
-            distances = self._fetch(
+            distance_rows = self._fetch(
                 connection,
-                f"""
-                SELECT year, distance_group, COUNT(*) AS starts
-                FROM starts s WHERE {where} GROUP BY year, distance_group ORDER BY year
+                """
+                SELECT year, output_group AS distance_group, starts
+                FROM overview_distances_yearly
+                WHERE kind = ? AND distance_group = ? AND city = ? AND year BETWEEN ? AND ?
+                ORDER BY year
                 """,
-                values,
+                list(filters),
             )
-            cohorts = self._cohorts(connection, where, values)
+        athlete_sets = [self._ids(row["athletes"]) for row in yearly]
+        club_sets = [self._ids(row["clubs"]) for row in yearly]
+        race_sets = [self._ids(row["races"]) for row in yearly]
+        annual = [
+            {
+                "year": row["year"],
+                "starts": row["starts"],
+                "athletes": len(athletes),
+                "clubs": len(clubs),
+                "races": len(races),
+            }
+            for row, athletes, clubs, races in zip(yearly, athlete_sets, club_sets, race_sets)
+        ]
+        summary = {
+            "starts": sum(row["starts"] for row in yearly),
+            "athletes": len(self._union(athlete_sets)),
+            "clubs": len(self._union(club_sets)),
+            "races": len(self._union(race_sets)),
+            "finishes": sum(row["finishes"] for row in yearly),
+        }
+        grouped_clubs: dict[str, dict] = {}
+        for row in club_rows:
+            club = grouped_clubs.setdefault(
+                row["id"], {"id": row["id"], "name": row["name"], "starts": 0, "_athletes": set()}
+            )
+            club["starts"] += row["starts"]
+            club["_athletes"].update(self._ids(row["athletes"]))
+        top_clubs = []
+        for club in grouped_clubs.values():
+            club["athletes"] = len(club.pop("_athletes"))
+            top_clubs.append(club)
+        metric = "athletes" if params.get("club_metric") == "athletes" else "starts"
+        top_clubs.sort(key=lambda row: (-row[metric], row["name"]))
+        grouped_demographics: dict[tuple[str, str], set] = {}
+        for row in demographic_rows:
+            key = (row["age_band"], row["gender"])
+            grouped_demographics.setdefault(key, set()).update(self._ids(row["athletes"]))
+        demographics = [
+            {"age_band": age_band, "gender": gender, "athletes": len(athletes)}
+            for (age_band, gender), athletes in grouped_demographics.items()
+        ]
         return {
             "summary": summary,
             "annual": annual,
-            "top_clubs": top_clubs,
+            "top_clubs": top_clubs[:15],
             "demographics": demographics,
-            "distances": distances,
-            "cohorts": cohorts,
+            "distances": distance_rows,
+            "cohorts": self._cohorts_from_yearly(
+                [(row["year"], athletes) for row, athletes in zip(yearly, athlete_sets)]
+            ),
         }
 
     def club(self, club_id: str, params: dict, *, roster: bool = True) -> dict:
-        where, values = self._where({**params, "club_id": club_id})
+        start, end = self._period(params)
+        kind = self._kind(params)
+        gender = params.get("gender") or "all"
+        filters = (club_id, kind, gender, start, end)
         with self.connection() as connection:
             club = connection.execute("SELECT id, name FROM clubs WHERE id = ?", (club_id,)).fetchone()
             if club is None:
                 raise KeyError("Клуб не найден")
-            summary = dict(
-                connection.execute(
-                    f"""
-                    SELECT COUNT(*) AS starts, COUNT(DISTINCT athlete_id) AS athletes,
-                           COUNT(DISTINCT race_id) AS races,
-                           SUM(finish_time_seconds IS NOT NULL) AS finishes,
-                           SUM(overall_place <= 3) AS podiums,
-                           COUNT(DISTINCT CASE WHEN overall_place <= 3 THEN athlete_id END) AS medalists
-                    FROM starts s WHERE {where}
+            yearly = self._fetch(
+                connection,
+                """
+                SELECT * FROM club_yearly
+                WHERE club_id = ? AND kind = ? AND gender = ? AND year BETWEEN ? AND ?
+                ORDER BY year
+                """,
+                list(filters),
+            )
+            demographic_rows = self._fetch(
+                connection,
+                """
+                SELECT age_band, output_gender AS gender, athletes
+                FROM club_demographics_yearly
+                WHERE club_id = ? AND kind = ? AND gender = ? AND year BETWEEN ? AND ?
+                """,
+                list(filters),
+            )
+            distance_rows = self._fetch(
+                connection,
+                """
+                SELECT distance_key, starts, finishes, athletes FROM club_distances_yearly
+                WHERE club_id = ? AND kind = ? AND gender = ? AND year BETWEEN ? AND ?
+                """,
+                list(filters),
+            )
+            performance_rows = []
+            if kind in {"run", "all"}:
+                performance_rows = self._fetch(
+                    connection,
+                    """
+                    SELECT year, distance_key, median_pace, finishers
+                    FROM club_performance_yearly
+                    WHERE club_id = ? AND kind = ? AND gender = ? AND year BETWEEN ? AND ?
+                    ORDER BY year
                     """,
-                    values,
-                ).fetchone()
-            )
-            annual = self._fetch(
-                connection,
-                f"""
-                SELECT s.year, COUNT(*) AS starts, COUNT(DISTINCT s.athlete_id) AS athletes,
-                       COUNT(DISTINCT CASE WHEN ca.first_year = s.year THEN s.athlete_id END) AS newcomers
-                FROM starts s
-                LEFT JOIN club_athletes ca ON ca.club_id = s.club_id AND ca.athlete_id = s.athlete_id
-                WHERE {where} GROUP BY s.year ORDER BY s.year
-                """,
-                values,
-            )
-            demographics = self._fetch(
-                connection,
-                f"""
-                SELECT age_band, COALESCE(gender, 'unknown') AS gender,
-                       COUNT(DISTINCT athlete_id) AS athletes
-                FROM starts s WHERE {where} AND athlete_id IS NOT NULL
-                GROUP BY age_band, gender
-                """,
-                values,
-            )
-            distances = self._fetch(
-                connection,
-                f"""
-                SELECT distance_key, COUNT(*) AS starts, COUNT(DISTINCT athlete_id) AS athletes,
-                       SUM(finish_time_seconds IS NOT NULL) AS finishes
-                FROM starts s WHERE {where}
-                GROUP BY distance_key ORDER BY starts DESC
-                """,
-                values,
-            )
-            cohorts = self._cohorts(connection, where, values)
-            performance_distance = params.get("performance_distance") or self._default_distance(
-                connection, where, values
-            )
-            performance = self._performance(
-                connection, where, values, performance_distance
-            )
+                    list(filters),
+                )
             roster_rows = []
             if roster:
                 roster_rows = self._fetch(
                     connection,
-                    f"""
-                    SELECT a.id, a.name, a.birth_year, COUNT(*) AS starts,
-                           MAX(s.year) AS last_year, SUM(s.overall_place <= 3) AS podiums,
-                           MIN(s.overall_place) AS best_place
-                    FROM starts s JOIN athletes a ON a.id = s.athlete_id
-                    WHERE {where} AND s.athlete_id IS NOT NULL
+                    """
+                    SELECT a.id, a.name, a.birth_year, SUM(r.starts) AS starts,
+                           MAX(r.year) AS last_year, SUM(r.podiums) AS podiums,
+                           MIN(r.best_place) AS best_place
+                    FROM club_roster_yearly r
+                    JOIN athletes a ON a.id = r.athlete_id
+                    WHERE r.club_id = ? AND r.kind = ? AND r.gender = ?
+                          AND r.year BETWEEN ? AND ?
                     GROUP BY a.id, a.name, a.birth_year
                     ORDER BY starts DESC, a.name LIMIT 25
                     """,
-                    values,
+                    list(filters),
                 )
+        athlete_sets = [self._ids(row["athletes"]) for row in yearly]
+        newcomer_sets = [self._ids(row["newcomers"]) for row in yearly]
+        annual = [
+            {
+                "year": row["year"],
+                "starts": row["starts"],
+                "athletes": len(athletes),
+                "newcomers": len(newcomers),
+            }
+            for row, athletes, newcomers in zip(yearly, athlete_sets, newcomer_sets)
+        ]
+        summary = {
+            "starts": sum(row["starts"] for row in yearly),
+            "athletes": len(self._union(athlete_sets)),
+            "races": len(self._union([self._ids(row["races"]) for row in yearly])),
+            "finishes": sum(row["finishes"] for row in yearly),
+            "podiums": sum(row["podiums"] for row in yearly),
+            "medalists": len(self._union([self._ids(row["medalists"]) for row in yearly])),
+        }
+        grouped_demographics: dict[tuple[str, str], set] = {}
+        for row in demographic_rows:
+            key = (row["age_band"], row["gender"])
+            grouped_demographics.setdefault(key, set()).update(self._ids(row["athletes"]))
+        demographics = [
+            {"age_band": age_band, "gender": gender_name, "athletes": len(athletes)}
+            for (age_band, gender_name), athletes in grouped_demographics.items()
+        ]
+        grouped_distances: dict[str, dict] = {}
+        for row in distance_rows:
+            distance = grouped_distances.setdefault(
+                row["distance_key"],
+                {"distance_key": row["distance_key"], "starts": 0, "finishes": 0, "_athletes": set()},
+            )
+            distance["starts"] += row["starts"]
+            distance["finishes"] += row["finishes"]
+            distance["_athletes"].update(self._ids(row["athletes"]))
+        distances = []
+        for distance in grouped_distances.values():
+            distance["athletes"] = len(distance.pop("_athletes"))
+            distances.append(distance)
+        distances.sort(key=lambda row: -row["starts"])
+        finish_counts: dict[str, int] = {}
+        for row in performance_rows:
+            finish_counts[row["distance_key"]] = (
+                finish_counts.get(row["distance_key"], 0) + row["finishers"]
+            )
+        performance_distance = params.get("performance_distance")
+        if not performance_distance and finish_counts:
+            performance_distance = max(
+                finish_counts, key=lambda key: (key == "10", finish_counts[key])
+            )
+        performance = [
+            {
+                "year": row["year"],
+                "median_pace": row["median_pace"],
+                "finishers": row["finishers"],
+            }
+            for row in performance_rows
+            if row["distance_key"] == performance_distance
+        ]
         return {
             "club": dict(club),
             "summary": summary,
             "annual": annual,
             "demographics": demographics,
             "distances": distances,
-            "cohorts": cohorts,
+            "cohorts": self._cohorts_from_yearly(
+                [(row["year"], athletes) for row, athletes in zip(yearly, athlete_sets)]
+            ),
             "performance": performance,
             "performance_distance": performance_distance,
             "roster": roster_rows,
@@ -257,30 +342,55 @@ class DashboardAPI:
             params = {**params, "performance_distance": selected}
             left = self.club(first, params, roster=False)
             right = self.club(second, params, roster=False)
-        where, values = self._where({**params, "kind": params.get("kind", "run")})
-        where += " AND s.club_id IN (?, ?)"
+        start, end = self._period(params)
+        kind = self._kind(params)
+        gender = params.get("gender") or "all"
         with self.connection() as connection:
-            shared = self._fetch(
+            race_rows = self._fetch(
                 connection,
-                f"""
-                SELECT s.race_id, s.race_title, MIN(s.event_date) AS event_date,
-                       SUM(s.club_id = ?) AS first_starts,
-                       SUM(s.club_id = ?) AS second_starts,
-                       COUNT(DISTINCT CASE WHEN s.club_id = ? THEN s.athlete_id END) AS first_athletes,
-                       COUNT(DISTINCT CASE WHEN s.club_id = ? THEN s.athlete_id END) AS second_athletes
-                FROM starts s WHERE {where}
-                GROUP BY s.race_id, s.race_title
-                HAVING first_starts > 0 AND second_starts > 0
-                ORDER BY event_date DESC LIMIT 40
+                """
+                SELECT club_id, race_id, race_title, event_date, starts, athletes
+                FROM club_race_yearly
+                WHERE club_id IN (?, ?) AND kind = ? AND gender = ? AND year BETWEEN ? AND ?
                 """,
-                [first, second, first, second, *values, first, second],
+                [first, second, kind, gender, start, end],
             )
+        grouped_races: dict[int, dict] = {}
+        for row in race_rows:
+            race = grouped_races.setdefault(
+                row["race_id"],
+                {
+                    "race_id": row["race_id"],
+                    "race_title": row["race_title"],
+                    "event_date": row["event_date"],
+                    first: {"starts": 0, "athletes": set()},
+                    second: {"starts": 0, "athletes": set()},
+                },
+            )
+            race[row["club_id"]]["starts"] += row["starts"]
+            race[row["club_id"]]["athletes"].update(self._ids(row["athletes"]))
+        shared = []
+        for race in grouped_races.values():
+            if not race[first]["starts"] or not race[second]["starts"]:
+                continue
+            shared.append(
+                {
+                    "race_id": race["race_id"],
+                    "race_title": race["race_title"],
+                    "event_date": race["event_date"],
+                    "first_starts": race[first]["starts"],
+                    "second_starts": race[second]["starts"],
+                    "first_athletes": len(race[first]["athletes"]),
+                    "second_athletes": len(race[second]["athletes"]),
+                }
+            )
+        shared.sort(key=lambda row: row["event_date"], reverse=True)
         return {
             "first": left,
             "second": right,
             "common_distances": common,
             "performance_distance": selected,
-            "shared_races": shared,
+            "shared_races": shared[:40],
         }
 
     def athlete(self, athlete_id: str, params: dict) -> dict:
@@ -381,18 +491,27 @@ class DashboardAPI:
             connection.close()
         return {"result": dict(result), "splits": [dict(row) for row in rows]}
 
-    def _where(self, params: dict) -> tuple[str, list]:
+    def _period(self, params: dict) -> tuple[int, int]:
         current = self.meta()["max_year"]
-        start = int(params.get("from", 2018))
-        end = int(params.get("to", current))
+        start = int(params.get("from") or 2018)
+        end = int(params.get("to") or current)
         if start < 2018 or end > current or start > end:
             raise ValueError("Некорректный диапазон лет")
+        return start, end
+
+    @staticmethod
+    def _kind(params: dict) -> str:
+        kind = params.get("kind") or "run"
+        if kind not in {"all", "run", "relay", "walk", "other"}:
+            raise ValueError("Неизвестный формат старта")
+        return kind
+
+    def _where(self, params: dict) -> tuple[str, list]:
+        start, end = self._period(params)
         conditions = ["s.is_primary = 1", "s.year BETWEEN ? AND ?"]
         values: list = [start, end]
-        kind = params.get("kind", "run")
+        kind = self._kind(params)
         if kind != "all":
-            if kind not in {"run", "relay", "walk", "other"}:
-                raise ValueError("Неизвестный формат старта")
             conditions.append("s.kind = ?")
             values.append(kind)
         for parameter, column in (
@@ -409,68 +528,50 @@ class DashboardAPI:
                 values.append(value)
         return " AND ".join(conditions), values
 
-    def _cohorts(self, connection: sqlite3.Connection, where: str, values: list) -> list[dict]:
-        return self._fetch(
-            connection,
-            f"""
-            WITH filtered AS (
-                SELECT DISTINCT s.athlete_id, s.year FROM starts s
-                WHERE {where} AND s.athlete_id IS NOT NULL
-            ), first AS (
-                SELECT athlete_id, MIN(year) AS cohort FROM filtered GROUP BY athlete_id
-            ), sizes AS (
-                SELECT cohort, COUNT(*) AS size FROM first GROUP BY cohort
-            )
-            SELECT first.cohort, z.size, f.year, COUNT(*) AS active,
-                   ROUND(100.0 * COUNT(*) / z.size, 1) AS share
-            FROM filtered f JOIN first ON first.athlete_id = f.athlete_id
-            JOIN sizes z ON z.cohort = first.cohort
-            GROUP BY first.cohort, f.year ORDER BY first.cohort, f.year
-            """,
-            values,
-        )
+    @staticmethod
+    def _ids(value: bytes) -> set[int]:
+        return set(unpack_numbers(value))
 
-    def _default_distance(
-        self, connection: sqlite3.Connection, where: str, values: list
-    ) -> str | None:
-        row = connection.execute(
-            f"""
-            SELECT distance_key, COUNT(*) AS finishes,
-                   MAX(distance_key = '10') AS is_ten
-            FROM starts s
-            WHERE {where} AND finish_time_seconds IS NOT NULL AND kind = 'run'
-                  AND pace_seconds BETWEEN 60 AND 1800
-            GROUP BY distance_key ORDER BY is_ten DESC, finishes DESC LIMIT 1
-            """,
-            values,
-        ).fetchone()
-        return row["distance_key"] if row else None
+    @staticmethod
+    def _union(groups: list[set[int]]) -> set[int]:
+        result: set[int] = set()
+        for group in groups:
+            result.update(group)
+        return result
 
-    def _performance(
-        self,
-        connection: sqlite3.Connection,
-        where: str,
-        values: list,
-        distance: str | None,
-    ) -> list[dict]:
-        if not distance:
-            return []
-        rows = connection.execute(
-            f"""
-            SELECT s.year, s.pace_seconds FROM starts s
-            WHERE {where} AND s.distance_key = ? AND s.kind = 'run'
-                  AND s.pace_seconds BETWEEN 60 AND 1800
-            ORDER BY s.year, s.pace_seconds
-            """,
-            [*values, distance],
-        ).fetchall()
-        grouped: dict[int, list[int]] = defaultdict(list)
-        for row in rows:
-            grouped[row["year"]].append(row["pace_seconds"])
-        return [
-            {"year": year, "median_pace": round(median(values)), "finishers": len(values)}
-            for year, values in sorted(grouped.items())
-        ]
+    @staticmethod
+    def _cohorts_from_yearly(yearly: list[tuple[int, set[int]]]) -> list[dict]:
+        cohorts: dict[int, set[int]] = {}
+        seen: set[int] = set()
+        rows = []
+        for year, active_athletes in yearly:
+            for cohort, members in cohorts.items():
+                active = len(members & active_athletes)
+                if active:
+                    rows.append(
+                        {
+                            "cohort": cohort,
+                            "size": len(members),
+                            "year": year,
+                            "active": active,
+                            "share": int(1000 * active / len(members) + 0.5) / 10,
+                        }
+                    )
+            newcomers = active_athletes - seen
+            if newcomers:
+                cohorts[year] = newcomers
+                rows.append(
+                    {
+                        "cohort": year,
+                        "size": len(newcomers),
+                        "year": year,
+                        "active": len(newcomers),
+                        "share": 100.0,
+                    }
+                )
+            seen.update(active_athletes)
+        rows.sort(key=lambda row: (row["cohort"], row["year"]))
+        return rows
 
     @staticmethod
     def _fetch(connection: sqlite3.Connection, query: str, values: list) -> list[dict]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from dashboard.build import DEFAULT_CACHE, build_dashboard
 from runc_scraper.db import connect
 from runc_scraper.http import Client
 from runc_scraper.scrape import scrape
@@ -39,6 +40,7 @@ def main() -> None:
             )
     finally:
         conn.close()
+    build_dashboard(Path(args.db), DEFAULT_CACHE)
 
 
 if __name__ == "__main__":

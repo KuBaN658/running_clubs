@@ -24,6 +24,7 @@ from pathlib import Path
 
 import xlrd
 
+from dashboard.build import DEFAULT_CACHE, build_dashboard
 from runc_scraper.db import (
     connect,
     mark_event_parsed,
@@ -274,6 +275,7 @@ def main() -> None:
         raise SystemExit(1) from exc
     finally:
         conn.close()
+    build_dashboard(Path(args.db), DEFAULT_CACHE)
 
 
 def _read_rows(path: Path) -> list[list[object]]:

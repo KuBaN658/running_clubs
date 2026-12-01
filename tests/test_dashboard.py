@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from dashboard.api import DashboardAPI
 from dashboard.build import build_dashboard, needs_build
 from dashboard.normalize import (
     ClubNormalizer,
@@ -103,6 +104,7 @@ class DashboardBuildTests(unittest.TestCase):
                 title="Эстафета", event_date="2026-11-22", city="Москва",
                 distance_km=None, distance_label="Эстафета 4 х 1 км", discipline="relay",
             )
+            connection.execute("UPDATE results SET club = 'Runlab' WHERE id = ?", (final_id,))
             upsert_finisher(
                 connection, event_id=relay, name="Команда 1", gender=None, age=None,
                 bib_number="team", country=None, pace_seconds=None,
@@ -125,7 +127,72 @@ class DashboardBuildTests(unittest.TestCase):
             self.assertEqual(team["distance_km"], 4)
             self.assertIsNone(team["athlete_id"])
             self.assertIsNotNone(team["club_id"])
+            club_id = primary[0]["club_id"]
             stored.close()
+
+            api = DashboardAPI(source, cache)
+            overview = api.overview({"from": "2026", "to": "2026"})
+            self.assertEqual(
+                overview["summary"],
+                {"starts": 1, "athletes": 1, "clubs": 1, "races": 1, "finishes": 1},
+            )
+            self.assertEqual(overview["top_clubs"][0]["starts"], 1)
+            self.assertEqual(overview["demographics"][0]["athletes"], 1)
+            self.assertEqual(overview["cohorts"][0]["share"], 100.0)
+            self.assertEqual(api.overview({"gender": "M"})["summary"]["starts"], 1)
+
+            profile = api.club(club_id, {"from": "2026", "to": "2026"})
+            self.assertEqual(profile["summary"]["podiums"], 1)
+            self.assertEqual(profile["summary"]["medalists"], 1)
+            self.assertEqual(profile["annual"][0]["newcomers"], 1)
+            self.assertEqual(profile["performance"][0]["median_pace"], 133)
+            self.assertEqual(profile["roster"][0]["starts"], 1)
+            self.assertEqual(
+                api.club(club_id, {"from": "2026", "to": "2026", "gender": "M"})["summary"]["starts"],
+                0,
+            )
+
+
+    def test_build_tolerates_results_without_places(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source.sqlite"
+            cache = root / "cache.sqlite"
+            connection = connect(source)
+            race_id = upsert_race(
+                connection,
+                slug="plain",
+                title="Забег",
+                city="Москва",
+                start_date="2026-11-21",
+                end_date=None,
+                source_url="https://results.runc.run/event/plain/overview/",
+            )
+            event = upsert_event(
+                connection, race_id=race_id, source_distance_id=1,
+                title="Забег", event_date="2026-11-21", city="Москва",
+                distance_km=10.0, distance_label="10 км", discipline="run",
+            )
+            result_id = upsert_finisher(
+                connection, event_id=event, name="Иванов Иван", gender="M", age=30,
+                bib_number="1", country="Россия", pace_seconds=None,
+                finish_time_seconds=None, overall_place=None,
+            )
+            connection.execute("UPDATE results SET club = 'Runlab' WHERE id = ?", (result_id,))
+            connection.commit()
+            connection.close()
+
+            self.assertTrue(build_dashboard(source, cache, force=True))
+            stored = sqlite3.connect(cache)
+            stored.row_factory = sqlite3.Row
+            roster = stored.execute(
+                "SELECT podiums, best_place FROM club_roster_yearly"
+            ).fetchall()
+            stored.close()
+            self.assertTrue(roster)
+            for row in roster:
+                self.assertEqual(row["podiums"], 0)
+                self.assertIsNone(row["best_place"])
 
 
 if __name__ == "__main__":
