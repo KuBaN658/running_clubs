@@ -387,6 +387,9 @@ class DashboardAPI:
                 }
             )
         shared.sort(key=lambda row: row["event_date"], reverse=True)
+        with self.connection() as connection:
+            left["distance_profile"] = self._distance_profile(connection, first, kind, gender, start, end)
+            right["distance_profile"] = self._distance_profile(connection, second, kind, gender, start, end)
         return {
             "first": left,
             "second": right,
@@ -394,6 +397,37 @@ class DashboardAPI:
             "performance_distance": selected,
             "shared_races": shared[:40],
         }
+
+    DISTANCE_PROFILE_BUCKETS = ("speed", "5", "10", "15", "21.1", "42.2", "trail")
+    TRAIL_RACES = ("Кросс «Лисья гора»", "Крылатский трейл")
+
+    def _distance_profile(
+        self, connection: sqlite3.Connection, club_id: str, kind: str, gender: str, start: int, end: int
+    ) -> list[dict]:
+        rows = connection.execute(
+            """
+            SELECT CASE
+                     WHEN distance_km <= 1 THEN 'speed'
+                     WHEN distance_km IN (2, 4, 6, 8)
+                          AND race_title IN (?, ?) THEN 'trail'
+                     WHEN distance_key IN ('5', '10', '15', '21.1', '42.2') THEN distance_key
+                   END AS bucket,
+                   COUNT(*) AS starts
+            FROM starts
+            WHERE is_primary = 1 AND club_id = ?
+                  AND (? = 'all' OR kind = ?)
+                  AND (? = 'all' OR gender = ?)
+                  AND year BETWEEN ? AND ?
+            GROUP BY bucket
+            HAVING bucket IS NOT NULL
+            """,
+            (*self.TRAIL_RACES, club_id, kind, kind, gender, gender, start, end),
+        ).fetchall()
+        counts = {row["bucket"]: row["starts"] for row in rows}
+        return [
+            {"bucket": bucket, "starts": counts.get(bucket, 0)}
+            for bucket in self.DISTANCE_PROFILE_BUCKETS
+        ]
 
     def athlete(self, athlete_id: str, params: dict) -> dict:
         requested = dict(params)
