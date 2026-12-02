@@ -235,7 +235,7 @@ def _build(source: Path, temporary: Path, fingerprint: str, started: datetime) -
                     row["id"], row["event_id"], row["race_id"], row["race_slug"],
                     row["race_title"], row["distance_label"], row["event_date"], year,
                     row["event_city"] or row["race_city"], kilometers, dkey,
-                    distance_group(kilometers), kind, stage, logical_key, club_id,
+                    distance_group(kilometers, row["race_title"]), kind, stage, logical_key, club_id,
                     name, fold(name), row["gender"], age, age_band(age), finish, pace,
                     row["overall_place"],
                     row["overall_total"] or row["participants_count"],

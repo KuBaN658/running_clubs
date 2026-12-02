@@ -90,7 +90,7 @@
     const summary = data.summary, latest = latestAnnual(data.annual);
     const oneYear = data.cohorts.filter(row => row.year === row.cohort + 1);
     const retention = oneYear.length ? oneYear[oneYear.length - 1].share : null;
-    const distanceOptions = data.distances.filter(row => row.finishes && row.distance_key !== "unknown");
+    const distanceOptions = data.performance_options;
     app().innerHTML = `
       <p class="page-intro">Профиль <strong>${A.esc(data.club.name)}</strong>: рост состава, привлечение новичков, удержание, структура дистанций и спортивный уровень. Используйте фильтры, чтобы отделить устойчивую динамику от эффекта одного массового старта.</p>
       <div class="filter-panel">
@@ -111,7 +111,7 @@
         ${A.card("club-cohorts","Удержание когорт клуба","Первый год — дебют спортсмена в клубе в рамках текущих фильтров. Ячейки следующих лет показывают, какая доля продолжила выступать за клуб; смена команды не засчитывается как возвращение.",{wide:true})}
         ${A.card("club-demographics","Структура состава","Уникальные спортсмены по возрасту и полу за выбранный период. Это ориентир для тренировочных групп и коммуникации, а не число текущих членов клуба.")}
         ${A.card("club-distances","Специализация по дистанциям","Участия клуба по конкретным дистанциям. Помогает увидеть основную специализацию и потенциал для освоения новых стартов.")}
-        ${A.card("club-performance","Спортивный уровень по дистанции","Медианный темп финишеров выбранной дистанции по годам. Шкала перевёрнута: движение линии вверх означает улучшение. Состав участников меняется, поэтому это не темп прогресса одного спортсмена.",{wide:true,toolbar:`<select id="performance-distance" aria-label="Дистанция для темпа">${distanceOptions.map(row => `<option value="${row.distance_key}" ${data.performance_distance === row.distance_key ? "selected" : ""}>${A.labels.distanceName(row.distance_key)}</option>`).join("")}</select>`})}
+        ${A.card("club-performance","Спортивный уровень по дистанции","Медианный темп финишеров выбранной дистанции по годам. Шкала перевёрнута: движение линии вверх означает улучшение. Состав участников меняется, поэтому это не темп прогресса одного спортсмена.",{wide:true,toolbar:`<select id="performance-distance" aria-label="Дистанция для темпа">${distanceOptions.map(row => `<option value="${row.bucket}" ${data.performance_distance === row.bucket ? "selected" : ""}>${A.labels.distances[row.bucket] || row.bucket}</option>`).join("")}</select>`})}
         <section class="card wide"><div class="card-head"><h3 class="card-title">Самые активные спортсмены</h3><span class="card-tag">Топ 25</span></div><p class="chart-note">Люди с наибольшим числом участий за клуб в выбранном срезе. Нажмите на строку, чтобы открыть личную историю и прогресс спортсмена.</p><div class="table-wrap"><table><thead><tr><th>Спортсмен</th><th class="numeric">≈ год рождения</th><th class="numeric">Участия</th><th class="numeric">Пьедесталы</th><th class="numeric">Лучшее место</th><th class="numeric">Последний старт</th></tr></thead><tbody>${data.roster.length ? data.roster.map(row => `<tr data-link data-athlete="${row.id}" data-name="${A.esc(row.name)}"><td><span class="table-link">${A.esc(row.name)}</span></td><td class="numeric">${row.birth_year || "—"}</td><td class="numeric">${A.fmt(row.starts)}</td><td class="numeric">${A.fmt(row.podiums)}</td><td class="numeric">${row.best_place || "—"}</td><td class="numeric">${row.last_year}</td></tr>`).join("") : A.tableEmpty(6)}</tbody></table></div></section>
       </div>`;
     const selectClub = (id,name) => { state.id=id; state.name=name; state.performance_distance=""; A.renderRoute(); };
@@ -126,7 +126,7 @@
       } catch (error) { A.toast(error.message,true); }
     });
     A.$$('[data-athlete]').forEach(row => row.addEventListener("click",() => {
-      Object.assign(A.state.athlete,{id:row.dataset.athlete,name:row.dataset.name,progress_distance:"",selected_result:null,distance_key:"all"}); A.navigate("athlete");
+      Object.assign(A.state.athlete,{id:row.dataset.athlete,name:row.dataset.name,progress_distance:"",selected_result:null,distance_group:"all"}); A.navigate("athlete");
     }));
     const years = data.annual.map(row => row.year);
     A.plot("club-annual",[
@@ -177,7 +177,7 @@
     const state = A.state.compare;
     const data = await A.api("/api/compare",A.params(state,["a","b","from","to","kind","performance_distance"]));
     const first=data.first, second=data.second;
-    const commonOptions = data.common_distances.map(key => `<option value="${key}" ${data.performance_distance === key ? "selected" : ""}>${A.labels.distanceName(key)}</option>`).join("");
+    const commonOptions = data.common_distances.map(key => `<option value="${key}" ${data.performance_distance === key ? "selected" : ""}>${A.labels.distances[key] || A.labels.distanceName(key)}</option>`).join("");
     app().innerHTML = `
       <p class="page-intro">Сравнение двух клубов на одинаковых фильтрах. Масштаб, удержание и скорость отвечают на разные вопросы: большой клуб не обязательно удерживает лучше, а быстрый состав не всегда означает широкий охват.</p>
       <div class="filter-panel">
@@ -261,11 +261,12 @@
   async function athlete() {
     await ensureAthlete();
     const state=A.state.athlete;
-    const data=await A.api("/api/athlete",A.params(state,["id","from","to","distance_key"]));
+    const data=await A.api("/api/athlete",A.params(state,["id","from","to","distance_group"]));
     const info=data.athlete, results=data.results;
-    const distanceKeys=[...new Set(results.filter(row=>row.finish_time_seconds&&row.kind==="run").map(row=>row.distance_key))];
-    if(!state.progress_distance||!distanceKeys.includes(state.progress_distance))state.progress_distance=distanceKeys.includes("10")?"10":distanceKeys[0]||"";
-    const progress=results.filter(row=>row.distance_key===state.progress_distance&&row.finish_time_seconds&&row.kind==="run");
+    const bucketOrder=["speed","5","10","15","21.1","42.2","trail","other","unknown"];
+    const distanceBuckets=bucketOrder.filter(bucket=>results.some(row=>row.distance_group===bucket&&row.finish_time_seconds&&row.kind==="run"));
+    if(!state.progress_distance||!distanceBuckets.includes(state.progress_distance))state.progress_distance=distanceBuckets.includes("10")?"10":distanceBuckets[0]||"";
+    const progress=results.filter(row=>row.distance_group===state.progress_distance&&row.finish_time_seconds&&row.kind==="run");
     const progressValues=progress.map(row=>state.performance_metric==="pace"?row.pace_seconds:row.finish_time_seconds).filter(Boolean);
     const percentile=results.filter(row=>row.percentile!==null);
     app().innerHTML=`
@@ -273,7 +274,7 @@
       <div class="filter-panel">
         ${A.searchField("athlete-search",state.name,"Введите фамилию и имя")}
         ${A.yearFilters(state)}
-        <div class="field"><label for="filter-distance">Дистанция</label><select id="filter-distance" data-filter="distance_key"><option value="all">Все дистанции</option>${distanceKeys.map(key=>`<option value="${key}" ${state.distance_key===key?"selected":""}>${A.labels.distanceName(key)}</option>`).join("")}</select></div>
+        <div class="field"><label for="filter-distance">Дистанция</label><select id="filter-distance" data-filter="distance_group"><option value="all">Все дистанции</option>${distanceBuckets.map(key=>`<option value="${key}" ${state.distance_group===key?"selected":""}>${A.labels.distances[key]||key}</option>`).join("")}</select></div>
         <span class="filter-note">${info.gender==="M"?"Мужчина":info.gender==="F"?"Женщина":"Пол не указан"} · ${info.birth_year?`≈ ${info.birth_year} г.р.`:"год рождения не определён"} · ${A.esc(info.main_club||"клуб не указан")}</span>
       </div>
       <div class="kpi-grid">
@@ -284,17 +285,17 @@
         ${A.kpi("Клубы",A.fmt(data.clubs.length),"По указанным в протоколах названиям")}
       </div>
       <div class="dashboard-grid">
-        ${A.card("athlete-progress","Прогресс на дистанции",state.performance_metric==="pace"?"Темп каждого финиша на выбранной дистанции. Перевёрнутая шкала: вверх — быстрее. Точки позволяют увидеть личный прогресс и влияние конкретных событий.":"Время финиша на выбранной дистанции. Перевёрнутая шкала: вверх — лучше. При наведении видны событие и место.",{wide:true,toolbar:`<select id="athlete-distance">${distanceKeys.map(key=>`<option value="${key}" ${state.progress_distance===key?"selected":""}>${A.labels.distanceName(key)}</option>`).join("")}</select><select id="performance-metric"><option value="pace" ${state.performance_metric==="pace"?"selected":""}>Темп</option><option value="time" ${state.performance_metric==="time"?"selected":""}>Время</option></select>`})}
+        ${A.card("athlete-progress","Прогресс на дистанции",state.performance_metric==="pace"?"Темп каждого финиша на выбранной дистанции. Перевёрнутая шкала: вверх — быстрее. Точки позволяют увидеть личный прогресс и влияние конкретных событий.":"Время финиша на выбранной дистанции. Перевёрнутая шкала: вверх — лучше. При наведении видны событие и место.",{wide:true,toolbar:`<select id="athlete-distance">${distanceBuckets.map(key=>`<option value="${key}" ${state.progress_distance===key?"selected":""}>${A.labels.distances[key]||key}</option>`).join("")}</select><select id="performance-metric"><option value="pace" ${state.performance_metric==="pace"?"selected":""}>Темп</option><option value="time" ${state.performance_metric==="time"?"selected":""}>Время</option></select>`})}
         ${A.card("athlete-activity","Активность по годам","Все личные участия и пьедесталы по годам. Помогает увидеть регулярность, перерывы и наиболее успешные сезоны.")}
         ${A.card("athlete-percentile","Место относительно участников","Процентиль: 90% означает результат лучше 90% участников того же протокола. Позволяет сравнивать выступления на стартах разного масштаба; выше — лучше.")}
         ${A.card("athlete-clubs","Клубы в протоколах","Число стартов с каждым указанным клубом. Переход между клубами виден по периодам в подсказках, но отсутствие клуба в протоколе не образует отдельную команду.",{wide:false})}
         <section class="card wide"><div class="card-head"><h3 class="card-title">История результатов</h3><span class="card-tag">${results.length} записей</span></div><p class="chart-note">Основной результат каждого соревнования без повторов отборов и финалов. Нажмите строку, чтобы загрузить отсечки ниже; ссылка открывает исходное событие на runc.run.</p><div class="table-wrap"><table><thead><tr><th>Дата</th><th>Событие</th><th>Дистанция</th><th>Клуб</th><th class="numeric">Время</th><th class="numeric">Темп</th><th class="numeric">Место</th><th class="numeric">Процентиль</th></tr></thead><tbody>${results.length?[...results].reverse().map(row=>`<tr data-link data-result="${row.result_id}" class="${state.selected_result===row.result_id?"selected":""}"><td>${A.date(row.event_date)}</td><td><a class="table-link" href="https://results.runc.run/event/${encodeURIComponent(row.race_slug)}/overview/" target="_blank" rel="noopener">${A.esc(row.race_title)}</a><br><small>${A.esc(row.event_label)}</small></td><td>${A.esc(row.distance_name)}</td><td>${A.esc(row.club||"—")}</td><td class="numeric">${A.time(row.finish_time_seconds)}</td><td class="numeric">${A.pace(row.pace_seconds)}</td><td class="numeric">${row.overall_place?`${row.overall_place}${row.overall_total?` / ${row.overall_total}`:""}`:"—"}</td><td class="numeric">${row.percentile===null?"—":`<span class="pill ${row.percentile>=90?"good":""}">${row.percentile}%</span>`}</td></tr>`).join(""):A.tableEmpty(8)}</tbody></table></div></section>
         <section class="card wide"><div class="card-head"><h3 class="card-title" id="splits-title">Отсечки выбранного забега</h3><span class="card-tag">Детализация</span></div><p class="chart-note" id="splits-note">Выберите результат в таблице.</p><div class="chart" id="athlete-splits"></div></section>
       </div>`;
-    const selectAthlete=(id,name)=>{Object.assign(state,{id,name,progress_distance:"",selected_result:null,distance_key:"all"});A.renderRoute();};
+    const selectAthlete=(id,name)=>{Object.assign(state,{id,name,progress_distance:"",selected_result:null,distance_group:"all"});A.renderRoute();};
     selectAthlete.display=()=>state.name;
     A.bindSearch("athlete-search","athlete",selectAthlete);
-    A.$('[data-filter="distance_key"]').addEventListener("change",()=>{state.selected_result=null;state.progress_distance="";});
+    A.$('[data-filter="distance_group"]').addEventListener("change",()=>{state.selected_result=null;state.progress_distance="";});
     A.bindFilters(state,A.renderRoute);
     A.$("#athlete-distance")?.addEventListener("change",event=>{state.progress_distance=event.target.value;A.renderRoute();});
     A.$("#performance-metric").addEventListener("change",event=>{state.performance_metric=event.target.value;A.renderRoute();});

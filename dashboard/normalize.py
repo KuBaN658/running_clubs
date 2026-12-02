@@ -156,20 +156,21 @@ def distance_display(key: str) -> str:
     return f"{value:g}".replace(".", ",") + " км"
 
 
-def distance_group(kilometers: float | None) -> str:
+TRAIL_RACES = ("Кросс «Лисья гора»", "Крылатский трейл")
+KEY_DISTANCE_GROUPS = ("5", "10", "15", "21.1", "42.2")
+
+
+def distance_group(kilometers: float | None, race_title: str | None = None) -> str:
     if kilometers is None or kilometers <= 0:
         return "unknown"
-    if kilometers < 1:
-        return "sprint"
-    if kilometers <= 5:
-        return "1_5"
-    if kilometers <= 12:
-        return "6_12"
-    if kilometers <= 25:
-        return "13_25"
-    if kilometers <= 45:
-        return "26_45"
-    return "45_plus"
+    if kilometers <= 1:
+        return "speed"
+    if race_title in TRAIL_RACES and kilometers in (2, 4, 6, 8):
+        return "trail"
+    key = distance_key(kilometers)
+    if key in KEY_DISTANCE_GROUPS:
+        return key
+    return "other"
 
 
 def classify_kind(discipline: object, total: int, with_age: int, with_gender: int) -> str:

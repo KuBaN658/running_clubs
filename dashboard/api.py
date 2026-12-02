@@ -4,6 +4,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+from statistics import median
 from typing import Iterator
 
 from dashboard.build import DEFAULT_CACHE, DEFAULT_SOURCE
@@ -11,7 +12,8 @@ from dashboard.normalize import distance_display, fold
 from dashboard.precompute import unpack_numbers
 
 AGE_BANDS = ["under_18", "18_24", "25_34", "35_44", "45_54", "55_64", "65_plus", "unknown"]
-DISTANCE_GROUPS = ["sprint", "1_5", "6_12", "13_25", "26_45", "45_plus", "unknown"]
+DISTANCE_GROUPS = ["speed", "5", "10", "15", "21.1", "42.2", "trail", "other", "unknown"]
+DISTANCE_BUCKETS = ("speed", "5", "10", "15", "21.1", "42.2", "trail")
 
 
 class DashboardAPI:
@@ -225,6 +227,7 @@ class DashboardAPI:
                 list(filters),
             )
             performance_rows = []
+            bucket_pace_rows = []
             if kind in {"run", "all"}:
                 performance_rows = self._fetch(
                     connection,
@@ -235,6 +238,20 @@ class DashboardAPI:
                     ORDER BY year
                     """,
                     list(filters),
+                )
+                bucket_pace_rows = self._fetch(
+                    connection,
+                    """
+                    SELECT year, distance_group AS bucket, pace_seconds
+                    FROM starts
+                    WHERE is_primary = 1 AND club_id = ?
+                          AND (? = 'all' OR kind = ?)
+                          AND (? = 'all' OR gender = ?)
+                          AND year BETWEEN ? AND ?
+                          AND distance_group IN ('speed', 'trail')
+                          AND pace_seconds IS NOT NULL
+                    """,
+                    [club_id, kind, kind, gender, gender, start, end],
                 )
             roster_rows = []
             if roster:
@@ -296,22 +313,41 @@ class DashboardAPI:
         distances.sort(key=lambda row: -row["starts"])
         finish_counts: dict[str, int] = {}
         for row in performance_rows:
-            finish_counts[row["distance_key"]] = (
-                finish_counts.get(row["distance_key"], 0) + row["finishers"]
-            )
+            if row["distance_key"] in DISTANCE_BUCKETS:
+                finish_counts[row["distance_key"]] = (
+                    finish_counts.get(row["distance_key"], 0) + row["finishers"]
+                )
+        bucket_yearly: dict[str, dict[int, list[int]]] = {}
+        for row in bucket_pace_rows:
+            bucket_yearly.setdefault(row["bucket"], {}).setdefault(row["year"], []).append(row["pace_seconds"])
+        for bucket, years in bucket_yearly.items():
+            finish_counts[bucket] = sum(len(paces) for paces in years.values())
         performance_distance = params.get("performance_distance")
+        if not performance_distance or finish_counts.get(performance_distance) is None:
+            performance_distance = None
         if not performance_distance and finish_counts:
             performance_distance = max(
                 finish_counts, key=lambda key: (key == "10", finish_counts[key])
             )
-        performance = [
-            {
-                "year": row["year"],
-                "median_pace": row["median_pace"],
-                "finishers": row["finishers"],
-            }
-            for row in performance_rows
-            if row["distance_key"] == performance_distance
+        if performance_distance in bucket_yearly:
+            performance = [
+                {"year": year, "median_pace": round(median(paces)), "finishers": len(paces)}
+                for year, paces in sorted(bucket_yearly[performance_distance].items())
+            ]
+        else:
+            performance = [
+                {
+                    "year": row["year"],
+                    "median_pace": row["median_pace"],
+                    "finishers": row["finishers"],
+                }
+                for row in performance_rows
+                if row["distance_key"] == performance_distance
+            ]
+        performance_options = [
+            {"bucket": bucket, "finishers": finish_counts[bucket]}
+            for bucket in DISTANCE_BUCKETS
+            if finish_counts.get(bucket)
         ]
         return {
             "club": dict(club),
@@ -324,6 +360,7 @@ class DashboardAPI:
             ),
             "performance": performance,
             "performance_distance": performance_distance,
+            "performance_options": performance_options,
             "roster": roster_rows,
         }
 
@@ -332,11 +369,12 @@ class DashboardAPI:
             raise ValueError("Выберите два разных клуба")
         left = self.club(first, params, roster=False)
         right = self.club(second, params, roster=False)
-        common = sorted(
-            {row["distance_key"] for row in left["distances"] if row["finishes"]}
-            & {row["distance_key"] for row in right["distances"] if row["finishes"]},
-            key=lambda key: float("inf") if key == "unknown" else float(key),
-        )
+        left_options = {row["bucket"] for row in left["performance_options"]}
+        right_options = {row["bucket"] for row in right["performance_options"]}
+        common = [
+            bucket for bucket in DISTANCE_BUCKETS
+            if bucket in left_options and bucket in right_options
+        ]
         selected = params.get("performance_distance")
         if not selected or selected not in common:
             selected = "10" if "10" in common else (common[0] if common else None)
@@ -398,35 +436,26 @@ class DashboardAPI:
             "shared_races": shared[:40],
         }
 
-    DISTANCE_PROFILE_BUCKETS = ("speed", "5", "10", "15", "21.1", "42.2", "trail")
-    TRAIL_RACES = ("Кросс «Лисья гора»", "Крылатский трейл")
-
     def _distance_profile(
         self, connection: sqlite3.Connection, club_id: str, kind: str, gender: str, start: int, end: int
     ) -> list[dict]:
         rows = connection.execute(
             """
-            SELECT CASE
-                     WHEN distance_km <= 1 THEN 'speed'
-                     WHEN distance_km IN (2, 4, 6, 8)
-                          AND race_title IN (?, ?) THEN 'trail'
-                     WHEN distance_key IN ('5', '10', '15', '21.1', '42.2') THEN distance_key
-                   END AS bucket,
-                   COUNT(*) AS starts
+            SELECT distance_group AS bucket, COUNT(*) AS starts
             FROM starts
             WHERE is_primary = 1 AND club_id = ?
                   AND (? = 'all' OR kind = ?)
                   AND (? = 'all' OR gender = ?)
                   AND year BETWEEN ? AND ?
-            GROUP BY bucket
-            HAVING bucket IS NOT NULL
+                  AND distance_group IN ('speed', '5', '10', '15', '21.1', '42.2', 'trail')
+            GROUP BY distance_group
             """,
-            (*self.TRAIL_RACES, club_id, kind, kind, gender, gender, start, end),
+            (club_id, kind, kind, gender, gender, start, end),
         ).fetchall()
         counts = {row["bucket"]: row["starts"] for row in rows}
         return [
             {"bucket": bucket, "starts": counts.get(bucket, 0)}
-            for bucket in self.DISTANCE_PROFILE_BUCKETS
+            for bucket in DISTANCE_BUCKETS
         ]
 
     def athlete(self, athlete_id: str, params: dict) -> dict:
@@ -451,7 +480,7 @@ class DashboardAPI:
                 f"""
                 SELECT s.result_id, s.event_id, s.race_id, s.race_slug, s.race_title,
                        s.event_label, s.event_date, s.year, s.city, s.distance_key,
-                       s.distance_km, s.kind, s.stage, s.finish_time_seconds, s.pace_seconds,
+                       s.distance_km, s.distance_group, s.kind, s.stage, s.finish_time_seconds, s.pace_seconds,
                        s.overall_place, s.overall_total, s.gender_place, s.gender_total,
                        s.age_group, s.age_group_place, s.age_group_total, c.name AS club
                 FROM starts s LEFT JOIN clubs c ON c.id = s.club_id

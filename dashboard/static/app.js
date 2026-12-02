@@ -16,7 +16,7 @@
   const date = value => value ? new Intl.DateTimeFormat("ru-RU", {day:"numeric", month:"short", year:"numeric"}).format(new Date(`${value}T12:00:00`)) : "—";
   const labels = {
     kinds: {all:"Все форматы", run:"Личные забеги", relay:"Командные эстафеты", walk:"Спортивная ходьба", other:"Другие"},
-    distances: {all:"Все дистанции", sprint:"Спринт · до 1 км", "1_5":"1–5 км", "6_12":"6–12 км", "13_25":"13–25 км", "26_45":"26–45 км", "45_plus":"Более 45 км", unknown:"Не указана"},
+    distances: {all:"Все дистанции", speed:"Скорость · до 1 км", "5":"5 км", "10":"10 км", "15":"15 км", "21.1":"21,1 км", "42.2":"42,2 км", trail:"Трейл", other:"Другие", unknown:"Не указана"},
     ages: {under_18:"До 18", "18_24":"18–24", "25_34":"25–34", "35_44":"35–44", "45_54":"45–54", "55_64":"55–64", "65_plus":"65+", unknown:"Не указан"},
     genders: {M:"Мужчины", F:"Женщины", unknown:"Не указан"},
     distanceName: key => {
@@ -40,7 +40,7 @@
     overview: {from:2018, to:null, kind:"run", distance_group:"all", city:"all", club_metric:"starts"},
     club: {id:null, name:"", from:2024, to:null, kind:"run", gender:"all", performance_distance:""},
     compare: {a:null, a_name:"", b:null, b_name:"", from:2018, to:null, kind:"run", performance_distance:"", annual_metric:"starts"},
-    athlete: {id:null, name:"", from:2018, to:null, distance_key:"all", progress_distance:"", performance_metric:"pace", selected_result:null}
+    athlete: {id:null, name:"", from:2018, to:null, distance_group:"all", progress_distance:"", performance_metric:"pace", selected_result:null}
   };
   let routeToken = 0;
   let toastTimer;
