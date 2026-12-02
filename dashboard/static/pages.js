@@ -145,13 +145,27 @@
     plotPerformance(data.performance);
   }
 
+  async function findClub(name) {
+    const found = await A.api("/api/clubs",{search:name,limit:5});
+    return found.find(item => item.name === name) || null;
+  }
+
   async function ensureCompare() {
     const state = A.state.compare;
     if (state.a && state.b) return;
+    if (!state.a) {
+      const preferred = await findClub("Беговой клуб НИУ ВШЭ");
+      if (preferred) { state.a = preferred.id; state.a_name = preferred.name; }
+    }
+    if (!state.b) {
+      const preferred = await findClub("ALROSA RUNNING CLUB");
+      if (preferred) { state.b = preferred.id; state.b_name = preferred.name; }
+    }
+    if (state.a && state.b) return;
     const clubs = await A.api("/api/clubs",{limit:2});
     if (clubs.length < 2) throw new Error("Для сравнения нужны два клуба");
-    if (!state.a) { state.a=clubs[0].id; state.a_name=clubs[0].name; }
-    if (!state.b) { state.b=clubs[1].id; state.b_name=clubs[1].name; }
+    if (!state.a) { const fallback = clubs.find(item => item.id !== state.b); if (fallback) { state.a=fallback.id; state.a_name=fallback.name; } }
+    if (!state.b) { const fallback = clubs.find(item => item.id !== state.a); if (fallback) { state.b=fallback.id; state.b_name=fallback.name; } }
   }
 
   function oneYear(rows) {
