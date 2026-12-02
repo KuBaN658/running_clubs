@@ -72,6 +72,9 @@
   async function ensureClub() {
     const state = A.state.club;
     if (state.id) return;
+    const preferred = await A.api("/api/clubs",{search:"Беговой клуб НИУ ВШЭ",limit:5});
+    const match = preferred.find(item => item.name === "Беговой клуб НИУ ВШЭ") || preferred[0];
+    if (match) { state.id = match.id; state.name = match.name; return; }
     const clubs = await A.api("/api/clubs",{limit:1});
     if (!clubs.length) throw new Error("В базе нет клубов");
     state.id = clubs[0].id; state.name = clubs[0].name;

@@ -38,7 +38,7 @@
   const state = {
     meta: null,
     overview: {from:2018, to:null, kind:"run", distance_group:"all", city:"all", club_metric:"starts"},
-    club: {id:null, name:"", from:2018, to:null, kind:"run", gender:"all", performance_distance:""},
+    club: {id:null, name:"", from:2024, to:null, kind:"run", gender:"all", performance_distance:""},
     compare: {a:null, a_name:"", b:null, b_name:"", from:2018, to:null, kind:"run", performance_distance:"", annual_metric:"starts"},
     athlete: {id:null, name:"", from:2018, to:null, distance_key:"all", progress_distance:"", performance_metric:"pace", selected_result:null}
   };
