@@ -29,7 +29,7 @@ from dashboard.normalize import (
     team_name,
 )
 
-BUILD_VERSION = 4
+BUILD_VERSION = 6
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SOURCE = ROOT / "data" / "runc.sqlite"
 DEFAULT_CACHE = ROOT / "dashboard" / ".cache" / "dashboard.sqlite"
@@ -305,6 +305,7 @@ def _build(source: Path, temporary: Path, fingerprint: str, started: datetime) -
         "source_fingerprint": fingerprint,
         "source_path": str(source),
         "generated_at": started.replace(microsecond=0).isoformat(),
+        "last_event_date": destination.execute("SELECT MAX(event_date) FROM starts").fetchone()[0] or "",
         "start_year": str(START_YEAR),
         "raw_rows": str(inserted),
         "excluded_before_start": str(excluded),

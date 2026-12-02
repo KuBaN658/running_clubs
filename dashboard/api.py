@@ -125,13 +125,15 @@ class DashboardAPI:
                 """,
                 list(filters),
             )
-            distance_rows = self._fetch(
+            race_rows = self._fetch(
                 connection,
                 """
-                SELECT year, output_group AS distance_group, starts
-                FROM overview_distances_yearly
+                SELECT race_title, SUM(starts) AS starts, COUNT(*) AS editions
+                FROM overview_races_yearly
                 WHERE kind = ? AND distance_group = ? AND city = ? AND year BETWEEN ? AND ?
-                ORDER BY year
+                      AND race_title != 'Красочный забег'
+                GROUP BY race_title
+                ORDER BY starts DESC, race_title
                 """,
                 list(filters),
             )
@@ -181,7 +183,7 @@ class DashboardAPI:
             "annual": annual,
             "top_clubs": top_clubs[:30],
             "demographics": demographics,
-            "distances": distance_rows,
+            "races": race_rows,
             "cohorts": self._cohorts_from_yearly(
                 [(row["year"], athletes) for row, athletes in zip(yearly, athlete_sets)]
             ),

@@ -48,14 +48,14 @@ def _overview(connection: sqlite3.Connection) -> None:
             athletes BLOB NOT NULL,
             PRIMARY KEY (kind, distance_group, city, year, age_band, gender)
         ) WITHOUT ROWID;
-        CREATE TABLE overview_distances_yearly (
+        CREATE TABLE overview_races_yearly (
             kind TEXT NOT NULL,
             distance_group TEXT NOT NULL,
             city TEXT NOT NULL,
             year INTEGER NOT NULL,
-            output_group TEXT NOT NULL,
+            race_title TEXT NOT NULL,
             starts INTEGER NOT NULL,
-            PRIMARY KEY (kind, distance_group, city, year, output_group)
+            PRIMARY KEY (kind, distance_group, city, year, race_title)
         ) WITHOUT ROWID;
         CREATE TABLE overview_clubs_yearly (
             kind TEXT NOT NULL,
@@ -71,11 +71,11 @@ def _overview(connection: sqlite3.Connection) -> None:
     )
     yearly = {}
     demographics = {}
-    distances = {}
+    races = {}
     clubs = {}
     query = """
         SELECT s.year, s.kind, s.distance_group, s.city, s.club_id,
-               s.race_id, s.age_band, s.gender, s.finish_time_seconds,
+               s.race_id, s.race_title, s.age_band, s.gender, s.finish_time_seconds,
                a.rowid AS athlete_number, c.rowid AS club_number
         FROM starts s
         LEFT JOIN athletes a ON a.id = s.athlete_id
@@ -101,8 +101,8 @@ def _overview(connection: sqlite3.Connection) -> None:
                         stats[2].add(athlete)
                     if club_number is not None:
                         stats[3].add(club_number)
-                    distance_key = (*key, row["distance_group"])
-                    distances[distance_key] = distances.get(distance_key, 0) + 1
+                    race_key = (*key, row["race_title"])
+                    races[race_key] = races.get(race_key, 0) + 1
                     if athlete is not None:
                         demographic_key = (*key, row["age_band"], row["gender"] or "unknown")
                         demographics.setdefault(demographic_key, set()).add(athlete)
@@ -133,11 +133,11 @@ def _overview(connection: sqlite3.Connection) -> None:
     )
     connection.executemany(
         """
-        INSERT INTO overview_distances_yearly (
-            kind, distance_group, city, year, output_group, starts
+        INSERT INTO overview_races_yearly (
+            kind, distance_group, city, year, race_title, starts
         ) VALUES (?, ?, ?, ?, ?, ?)
         """,
-        ((*key, starts) for key, starts in distances.items()),
+        ((*key, starts) for key, starts in races.items()),
     )
     connection.executemany(
         """

@@ -28,7 +28,6 @@
     const state = A.state.overview;
     const data = await A.api("/api/overview", A.params(state, ["from","to","kind","distance_group","city","club_metric"]));
     const summary = data.summary;
-    const latest = latestAnnual(data.annual);
     app().innerHTML = `
       <p class="page-intro">Как растёт беговое сообщество: масштаб участия, приток новых людей, география дистанций и возвращаемость. Эти показатели помогают отличать рост за счёт разовых стартов от устойчивого развития клубов.</p>
       <div class="filter-panel">
@@ -49,7 +48,7 @@
         ${A.card("community-clubs","Ведущие клубы","Рейтинг можно переключать между участиями и уникальными спортсменами. Первый показатель отражает активность, второй — охват. Нажмите на строку клуба, чтобы открыть его профиль.",{wide:true,tag:"Топ 30",height:120+data.top_clubs.length*26,toolbar:`<select id="club-metric" aria-label="Метрика рейтинга"><option value="starts" ${state.club_metric === "starts" ? "selected" : ""}>По участиям</option><option value="athletes" ${state.club_metric === "athletes" ? "selected" : ""}>По спортсменам</option></select>`})}
         ${A.card("community-demographics","Возраст и пол сообщества","Количество уникальных спортсменов в возрастных группах за весь выбранный период. Помогает оценить аудиторию и найти слабо представленные группы для программ клуба.")}
         ${A.card("community-cohorts","Возвращаемость по когортам","Строка — год первого старта в выбранном срезе, столбец — год активности. Яркость показывает долю людей, которые снова стартовали; диагональ первого года всегда равна 100%.")}
-        ${A.card("community-distances","Структура дистанций","Распределение участий по категориям дистанций в динамике. Здесь видно, растёт ли интерес к массовым коротким стартам или длинным дистанциям.",{wide:true})}
+        ${A.card("community-races","Участники по мероприятиям","Суммарное число участий в каждом мероприятии за выбранный период. Один человек учитывается в каждом году; в подсказке указано, сколько раз проводилось мероприятие.",{wide:true,height:Math.max(340,120+data.races.length*30),tag:"За выбранный период"})}
       </div>`;
     A.bindFilters(state, A.renderRoute);
     A.$("#club-metric").addEventListener("change", event => { state.club_metric = event.target.value; A.renderRoute(); });
@@ -66,12 +65,8 @@
     });
     A.plot("community-demographics",genderTraces(data.demographics),{barmode:"group",yaxis:{title:"Уникальные спортсмены",rangemode:"tozero"},xaxis:{title:"Возраст"}});
     A.heatmap("community-cohorts",data.cohorts);
-    const groups = [...new Set(data.distances.map(row => row.distance_group))];
-    A.plot("community-distances",groups.map(group => {
-      const rows = data.distances.filter(row => row.distance_group === group);
-      return {type:"bar",name:A.labels.distances[group] || group,x:rows.map(row => row.year),y:rows.map(row => row.starts),hovertemplate:`${A.labels.distances[group] || group}<br>%{x}<br>Участия: %{y:,}<extra></extra>`};
-    }),{barmode:"stack",xaxis:{dtick:1},yaxis:{title:"Участия",rangemode:"tozero"}});
-    if (latest.year) A.$(".filter-panel").insertAdjacentHTML("beforeend",`<span class="filter-note">Последний год в срезе: ${latest.year} · ${A.fmt(latest.starts)} участий</span>`);
+    const races = [...data.races].reverse();
+    A.plot("community-races",[{type:"bar",orientation:"h",x:races.map(row => row.starts),y:races.map(row => row.race_title),customdata:races.map(row => row.editions),marker:{color:"#7fa8ee"},hovertemplate:"%{y}<br>Участников: %{x:,}<br>Число проведений: %{customdata}<extra></extra>"}],{margin:{l:220,r:25,t:20,b:55},xaxis:{title:"Участники",rangemode:"tozero"},yaxis:{automargin:true}});
   }
 
   async function ensureClub() {

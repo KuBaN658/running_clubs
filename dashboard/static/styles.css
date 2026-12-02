@@ -34,11 +34,6 @@ button { color: inherit; }
 .navigation a:hover { background: rgba(255,255,255,.06); color: #fff; }
 .navigation a.active { background: var(--accent); color: #173324; font-weight: 700; }
 .navigation svg { width: 19px; height: 19px; fill: currentColor; flex: 0 0 auto; }
-.sidebar-foot { margin-top: auto; display: flex; align-items: flex-start; gap: 9px; border-top: 1px solid rgba(255,255,255,.1); padding: 22px 10px 0; }
-.sidebar-foot strong, .sidebar-foot small { display: block; }
-.sidebar-foot strong { font-size: 11px; font-weight: 600; }
-.sidebar-foot small { color: #88a096; font-size: 9px; margin-top: 5px; line-height: 1.4; }
-.pulse-dot { width: 7px; height: 7px; margin-top: 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(198,243,106,.1); }
 .workspace { min-width: 0; }
 .topbar { min-height: 118px; padding: 28px 38px 22px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .eyebrow { margin: 0 0 7px; color: #728077; text-transform: uppercase; font-size: 10px; font-weight: 750; letter-spacing: 1.5px; }
@@ -46,7 +41,8 @@ h1 { margin: 0; font-size: clamp(25px, 2.5vw, 34px); line-height: 1.1; letter-sp
 h2 { margin: 0; font-size: 21px; letter-spacing: -.5px; }
 h3 { margin: 0; }
 .topbar-actions { display: flex; align-items: center; gap: 10px; }
-.data-status { max-width: 180px; color: var(--muted); font-size: 11px; line-height: 1.4; text-align: right; }
+.method-help { width: 39px; min-height: 39px; padding: 0; border-radius: 50%; color: var(--muted); font-size: 16px; font-weight: 700; }
+.method-help:hover { color: var(--ink); }
 .button { min-height: 39px; padding: 0 15px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid transparent; border-radius: 10px; cursor: pointer; font-size: 12px; font-weight: 650; transition: .16s ease; }
 .button:hover { transform: translateY(-1px); }
 .button:disabled { opacity: .55; cursor: wait; transform: none; }
@@ -130,6 +126,7 @@ td.numeric, th.numeric { text-align: right; }
 .method-dialog { width: min(850px, calc(100vw - 34px)); max-height: 88vh; padding: 28px; border: 0; border-radius: 20px; color: var(--ink); box-shadow: 0 30px 90px rgba(9,27,19,.25); }
 .method-dialog::backdrop { background: rgba(8,27,20,.58); backdrop-filter: blur(4px); }
 .dialog-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.dialog-sub { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
 .icon-button { width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 9px; background: white; font-size: 22px; cursor: pointer; }
 .method-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; margin-top: 26px; }
 .method-grid h3 { font-size: 13px; }
@@ -143,18 +140,16 @@ td.numeric, th.numeric { text-align: right; }
   .shell { grid-template-columns: 200px minmax(0, 1fr); }
   .topbar, #app { padding-left: 25px; padding-right: 25px; }
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .data-status { display: none; }
 }
 @media (max-width: 850px) {
   .shell { display: block; }
   .sidebar { position: static; width: 100%; height: auto; padding: 16px 18px 12px; }
   .brand { padding: 0; }
-  .nav-label, .sidebar-foot { display: none; }
+  .nav-label { display: none; }
   .navigation { display: flex; overflow-x: auto; margin-top: 18px; gap: 6px; }
   .navigation a { flex: 1 0 auto; min-height: 40px; padding: 0 11px; }
   .navigation svg { width: 16px; }
   .topbar { min-height: 100px; padding-top: 22px; }
-  .topbar-actions .button-ghost { display: none; }
   .dashboard-grid { grid-template-columns: 1fr; }
   .card.wide { grid-column: auto; }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -165,7 +160,7 @@ td.numeric, th.numeric { text-align: right; }
   .navigation svg { display: none; }
   .topbar { padding: 19px 16px; }
   .topbar-actions { gap: 5px; }
-  .topbar .button { padding: 0 11px; font-size: 10px; }
+  .method-help { width: 32px; min-height: 32px; font-size: 14px; }
   #app { padding: 0 14px 24px; }
   .footer { padding: 0 16px 18px; }
   .filter-panel { padding: 14px; }

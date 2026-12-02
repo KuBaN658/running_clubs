@@ -36,10 +36,6 @@
           <span>Спортсмен</span>
         </a>
       </nav>
-      <div class="sidebar-foot">
-        <span class="pulse-dot"></span>
-        <div><strong>Данные с 2018 года</strong><small>results.runc.run и протоколы XLS</small></div>
-      </div>
     </aside>
 
     <div class="workspace">
@@ -49,12 +45,7 @@
           <h1 id="page-title">Общий обзор</h1>
         </div>
         <div class="topbar-actions">
-          <span id="data-status" class="data-status">Загрузка данных…</span>
-          <button id="method-button" class="button button-ghost" type="button">Методика</button>
-          <button id="refresh-button" class="button button-dark" type="button">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-15.5-2M4 4v5h5m-5 4a8 8 0 0 0 15.5 2m.5 5v-5h-5"/></svg>
-            Обновить
-          </button>
+          <button id="method-button" class="button button-ghost method-help" type="button" aria-label="Методика расчётов" title="Методика расчётов">?</button>
         </div>
       </header>
       <main id="app" tabindex="-1"><div class="loading-page"><span class="loader"></span><p>Готовим аналитику…</p></div></main>
@@ -63,7 +54,7 @@
   </div>
 
   <dialog id="method-dialog" class="method-dialog">
-    <div class="dialog-head"><div><p class="eyebrow">Как читать данные</p><h2>Методика расчётов</h2></div><button class="icon-button" data-close-dialog aria-label="Закрыть">×</button></div>
+    <div class="dialog-head"><div><p class="eyebrow">Как читать данные</p><h2>Методика расчётов</h2><p id="last-event" class="dialog-sub"></p></div><button class="icon-button" data-close-dialog aria-label="Закрыть">×</button></div>
     <div class="method-grid">
       <section><h3>Один старт — один участник</h3><p>Отборы, полуфиналы и финалы объединяются в одно соревнование. В сводные показатели входит финальный результат, а если финала нет — лучший доступный. Возрастные протоколы одной дистанции, например «Лисьей горы», также объединяются.</p></section>
       <section><h3>Люди и команды раздельно</h3><p>Эстафетные строки без возраста и пола считаются командами и не попадают в число уникальных спортсменов. Личные протоколы, ошибочно помеченные источником как эстафета, возвращаются в индивидуальный зачёт.</p></section>

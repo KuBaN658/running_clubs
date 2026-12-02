@@ -94,6 +94,36 @@ class DashboardBuildTests(unittest.TestCase):
                 bib_number="1", country="Россия", pace_seconds=None,
                 finish_time_seconds=8, overall_place=2,
             )
+            previous_race = upsert_race(
+                connection, slug="speed-2025", title="Скорость", city="Москва",
+                start_date="2025-11-21", end_date=None,
+                source_url="https://results.runc.run/event/speed-2025/overview/",
+            )
+            previous_event = upsert_event(
+                connection, race_id=previous_race, source_distance_id=1,
+                title="Скорость", event_date="2025-11-21", city="Москва",
+                distance_km=.06, distance_label="60 м (жен.)", discipline="run",
+            )
+            upsert_finisher(
+                connection, event_id=previous_event, name="Сидорова Анна", gender="F", age=30,
+                bib_number="1", country="Россия", pace_seconds=None,
+                finish_time_seconds=9, overall_place=1,
+            )
+            color_race = upsert_race(
+                connection, slug="color-2025", title="Красочный забег", city="Москва",
+                start_date="2025-11-22", end_date=None,
+                source_url="https://results.runc.run/event/color-2025/overview/",
+            )
+            color_event = upsert_event(
+                connection, race_id=color_race, source_distance_id=1,
+                title="Красочный забег", event_date="2025-11-22", city="Москва",
+                distance_km=5.0, distance_label="5 км", discipline="run",
+            )
+            upsert_finisher(
+                connection, event_id=color_event, name="Иванов Иван", gender="M", age=30,
+                bib_number="1", country="Россия", pace_seconds=None,
+                finish_time_seconds=1200, overall_place=1,
+            )
             relay_race = upsert_race(
                 connection, slug="relay", title="Эстафета", city="Москва",
                 start_date="2026-11-22", end_date=None,
@@ -118,7 +148,7 @@ class DashboardBuildTests(unittest.TestCase):
             stored = sqlite3.connect(cache)
             stored.row_factory = sqlite3.Row
             primary = stored.execute(
-                "SELECT * FROM starts WHERE kind = 'run' AND is_primary = 1"
+                "SELECT * FROM starts WHERE kind = 'run' AND is_primary = 1 AND year = 2026"
             ).fetchall()
             self.assertEqual(len(primary), 1)
             self.assertEqual(primary[0]["result_id"], final_id)
@@ -139,7 +169,18 @@ class DashboardBuildTests(unittest.TestCase):
             self.assertEqual(overview["top_clubs"][0]["starts"], 1)
             self.assertEqual(overview["demographics"][0]["athletes"], 1)
             self.assertEqual(overview["cohorts"][0]["share"], 100.0)
-            self.assertEqual(api.overview({"gender": "M"})["summary"]["starts"], 1)
+            self.assertEqual(
+                overview["races"],
+                [{"race_title": "Скорость", "starts": 1, "editions": 1}],
+            )
+            self.assertEqual(
+                api.overview({})["races"],
+                [{"race_title": "Скорость", "starts": 2, "editions": 2}],
+            )
+            self.assertEqual(
+                api.overview({"from": "2026", "to": "2026", "gender": "M"})["summary"]["starts"],
+                1,
+            )
 
             profile = api.club(club_id, {"from": "2026", "to": "2026"})
             self.assertEqual(profile["summary"]["podiums"], 1)

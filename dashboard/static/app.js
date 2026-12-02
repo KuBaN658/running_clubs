@@ -190,8 +190,12 @@
     if (state.meta) return;
     state.meta = await api("/api/meta");
     [state.overview, state.club, state.compare, state.athlete].forEach(item => { item.to = state.meta.max_year; });
-    const generated = new Date(state.meta.generated_at).toLocaleString("ru-RU", {day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
-    $("#data-status").textContent = `Витрина: ${generated}`;
+    if (state.meta.last_event_date) {
+      const lastEvent = new Date(`${state.meta.last_event_date}T00:00:00`).toLocaleDateString("ru-RU", {day:"numeric",month:"long",year:"numeric"});
+      $("#last-event").textContent = `Последнее событие в базе: ${lastEvent}`;
+    } else {
+      $("#last-event").textContent = "Дата последнего события недоступна";
+    }
     $("#quality-details").innerHTML = `<strong>Покрытие текущей витрины</strong><br>Исходных строк с 2018 года: ${fmt(state.meta.quality.raw_rows)} · Основных результатов: ${fmt(state.meta.quality.primary_rows)} · Исключено повторов раундов: ${fmt(state.meta.quality.multi_round_rows)}<br>Спортсменов: ${fmt(state.meta.quality.athletes)} · Клубов после нормализации: ${fmt(state.meta.quality.clubs)} · Строк с клубом: ${fmt(state.meta.quality.rows_with_club)}<br>Личных протоколов, исправленных с «эстафеты»: ${fmt(state.meta.quality.corrected_relay_events)} · Строк раньше 2018 года исключено: ${fmt(state.meta.quality.excluded_before_start)}`;
   }
 
@@ -217,23 +221,6 @@
     if (location.hash === `#/${route}`) renderRoute(); else location.hash = `/${route}`;
   }
 
-  $("#refresh-button").addEventListener("click", async () => {
-    const button = $("#refresh-button");
-    button.disabled = true;
-    button.textContent = "Обновляем…";
-    try {
-      const result = await api("/api/refresh", {}, {method:"POST"});
-      toast(result.changed ? "Новые данные обработаны, графики обновлены" : "Витрина уже актуальна");
-      state.meta = null;
-      await ensureMeta();
-      await renderRoute();
-    } catch (error) {
-      toast(error.message, true);
-    } finally {
-      button.disabled = false;
-      button.innerHTML = `<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-15.5-2M4 4v5h5m-5 4a8 8 0 0 0 15.5 2m.5 5v-5h-5"/></svg> Обновить`;
-    }
-  });
   $("#method-button").addEventListener("click", () => $("#method-dialog").showModal());
   $("[data-close-dialog]").addEventListener("click", () => $("#method-dialog").close());
   $("#method-dialog").addEventListener("click", event => { if (event.target === $("#method-dialog")) $("#method-dialog").close(); });
