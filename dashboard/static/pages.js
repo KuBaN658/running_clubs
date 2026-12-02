@@ -56,7 +56,7 @@
     A.plot("community-annual",[
       {type:"bar",name:"Участия",x:years,y:data.annual.map(row => row.starts),marker:{color:"#b7df78"},hovertemplate:"%{x}<br>Участия: %{y:,}<extra></extra>"},
       {type:"scatter",mode:"lines+markers",name:"Уникальные спортсмены",x:years,y:data.annual.map(row => row.athletes),yaxis:"y2",line:{color:"#285a42",width:3},marker:{size:7},hovertemplate:"%{x}<br>Спортсмены: %{y:,}<extra></extra>"}
-    ],{yaxis:{title:"Участия",rangemode:"tozero"},yaxis2:{title:"Спортсмены",overlaying:"y",side:"right",showgrid:false,rangemode:"tozero"},xaxis:{dtick:1},bargap:.32,legend:{orientation:"h",y:1.12}});
+    ],{margin:{r:64},yaxis:{title:"Участия",rangemode:"tozero"},yaxis2:{title:"Спортсмены",overlaying:"y",side:"right",showgrid:false,rangemode:"tozero",automargin:true},xaxis:{dtick:1},bargap:.32,legend:{orientation:"h",y:1.12}});
     const clubs = [...data.top_clubs].reverse();
     A.plot("community-clubs",[{type:"bar",orientation:"h",x:clubs.map(row => row[state.club_metric]),y:clubs.map(row => row.name),customdata:clubs.map(row => [row.id,row.starts,row.athletes]),marker:{color:"#5d8c46"},hovertemplate:"%{y}<br>Участия: %{customdata[1]:,}<br>Спортсмены: %{customdata[2]:,}<extra></extra>"}],{margin:{l:180,r:25,t:20,b:45},xaxis:{title:state.club_metric === "starts" ? "Участия" : "Уникальные спортсмены"},yaxis:{automargin:true}});
     if (clubs.length) A.$("#community-clubs").on("plotly_click", event => {
