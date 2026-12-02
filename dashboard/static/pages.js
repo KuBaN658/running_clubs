@@ -108,6 +108,7 @@
       </div>
       <div class="dashboard-grid">
         ${A.card("club-annual","Состав и активность по годам","Столбцы — все участия клуба, линия — уникальные спортсмены, зелёные точки — люди с первым стартом за клуб. Сравнение линий показывает, растёт ли база постоянных участников.",{wide:true})}
+        ${A.card("club-top-events","Топ событий по числу спортсменов","Каждое проведение события показано отдельно по числу уникальных спортсменов клуба. Год добавлен ко всем названиям, а месяц — когда одноимённое событие проводилось несколько раз за год.",{wide:true,tag:"Топ 10",height:Math.max(340,120+data.top_events.length*36)})}
         ${A.card("club-cohorts","Удержание когорт клуба","Первый год — дебют спортсмена в клубе в рамках текущих фильтров. Ячейки следующих лет показывают, какая доля продолжила выступать за клуб; смена команды не засчитывается как возвращение.",{wide:true})}
         ${A.card("club-demographics","Структура состава","Уникальные спортсмены по возрасту и полу за выбранный период. Это ориентир для тренировочных групп и коммуникации, а не число текущих членов клуба.")}
         ${A.card("club-distances","Специализация по дистанциям","Участия клуба по ключевым категориям: скоростные забеги до 1 км, 5, 10, 15 км, полумарафон, марафон и трейл («Лисья гора» и «Крылатский трейл» 2–8 км). Помогает увидеть основную специализацию и потенциал для освоения новых стартов.")}
@@ -134,6 +135,8 @@
       {type:"scatter",mode:"lines+markers",name:"Спортсмены",x:years,y:data.annual.map(row => row.athletes),yaxis:"y2",line:{color:"#285a42",width:3},hovertemplate:"%{x}<br>Спортсмены: %{y:,}<extra></extra>"},
       {type:"scatter",mode:"markers",name:"Новички клуба",x:years,y:data.annual.map(row => row.newcomers),yaxis:"y2",marker:{color:"#efaa72",size:8},hovertemplate:"%{x}<br>Новички: %{y:,}<extra></extra>"}
     ],{margin:{r:64},xaxis:{dtick:1},yaxis:{title:"Участия",rangemode:"tozero"},yaxis2:{title:"Люди",overlaying:"y",side:"right",showgrid:false,rangemode:"tozero",automargin:true}});
+    const topEvents = [...data.top_events].reverse();
+    A.plot("club-top-events",[{type:"bar",orientation:"h",x:topEvents.map(row => row.athletes),y:topEvents.map(row => row.label),customdata:topEvents.map(row => row.starts),marker:{color:"#5d8c46"},hovertemplate:"%{y}<br>Спортсмены: %{x:,}<br>Участия: %{customdata:,}<extra></extra>"}],{margin:{l:250,r:25,t:20,b:55},xaxis:{title:"Уникальные спортсмены",rangemode:"tozero"},yaxis:{automargin:true}});
     A.heatmap("club-cohorts",data.cohorts,"Вернулись в клуб");
     A.plot("club-demographics",genderTraces(data.demographics),{barmode:"group",yaxis:{title:"Спортсмены",rangemode:"tozero"},xaxis:{title:"Возраст"}});
     const distances = [...data.distance_profile].reverse();

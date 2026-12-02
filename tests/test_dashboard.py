@@ -194,6 +194,70 @@ class DashboardBuildTests(unittest.TestCase):
             )
 
 
+    def test_club_top_events_adds_year_and_disambiguates_repeated_names(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source.sqlite"
+            cache = root / "cache.sqlite"
+            connection = connect(source)
+            editions = [
+                ("speed-2025", "2025-11-21", [("Петров Пётр", 30)]),
+                ("speed-2026-11", "2026-11-21", [("Петров Пётр", 31), ("Иванов Иван", 30)]),
+                (
+                    "speed-2026-12", "2026-12-12",
+                    [("Петров Пётр", 31), ("Иванов Иван", 30), ("Сидоров Олег", 28)],
+                ),
+            ]
+            for slug, event_date, athletes in editions:
+                race_id = upsert_race(
+                    connection, slug=slug, title="Скорость", city="Москва",
+                    start_date=event_date, end_date=None,
+                    source_url=f"https://results.runc.run/event/{slug}/overview/",
+                )
+                event_id = upsert_event(
+                    connection, race_id=race_id, source_distance_id=1,
+                    title="Скорость", event_date=event_date, city="Москва",
+                    distance_km=10.0, distance_label="10 км", discipline="run",
+                )
+                for index, (name, age) in enumerate(athletes, start=1):
+                    upsert_finisher(
+                        connection, event_id=event_id, name=name, gender="M", age=age,
+                        bib_number=str(index), country="Россия", pace_seconds=300,
+                        finish_time_seconds=3000, overall_place=index,
+                    )
+                connection.execute(
+                    "UPDATE results SET club = 'Runlab' WHERE event_id = ?", (event_id,)
+                )
+                if slug == "speed-2026-12":
+                    extra_event = upsert_event(
+                        connection, race_id=race_id, source_distance_id=2,
+                        title="Скорость", event_date=event_date, city="Москва",
+                        distance_km=5.0, distance_label="5 км", discipline="run",
+                    )
+                    upsert_finisher(
+                        connection, event_id=extra_event, name="Петров Пётр", gender="M", age=31,
+                        bib_number="1", country="Россия", pace_seconds=300,
+                        finish_time_seconds=1500, overall_place=1,
+                    )
+                    connection.execute(
+                        "UPDATE results SET club = 'Runlab' WHERE event_id = ?", (extra_event,)
+                    )
+            connection.commit()
+            connection.close()
+
+            self.assertTrue(build_dashboard(source, cache, force=True))
+            api = DashboardAPI(source, cache)
+            club_id = api.clubs("Runlab")[0]["id"]
+            events = api.club(club_id, {"from": "2025", "to": "2026"})["top_events"]
+            self.assertEqual(
+                [(row["label"], row["athletes"], row["starts"]) for row in events],
+                [
+                    ("Скорость · декабрь 2026", 3, 4),
+                    ("Скорость · ноябрь 2026", 2, 2),
+                    ("Скорость · 2025", 1, 1),
+                ],
+            )
+
     def test_build_tolerates_results_without_places(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
