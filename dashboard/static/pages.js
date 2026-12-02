@@ -66,7 +66,7 @@
     A.plot("community-demographics",genderTraces(data.demographics),{barmode:"group",yaxis:{title:"Уникальные спортсмены",rangemode:"tozero"},xaxis:{title:"Возраст"}});
     A.heatmap("community-cohorts",data.cohorts);
     const races = [...data.races].reverse();
-    A.plot("community-races",[{type:"bar",orientation:"h",x:races.map(row => row.starts),y:races.map(row => row.race_title),customdata:races.map(row => row.editions),marker:{color:"#7fa8ee"},hovertemplate:"%{y}<br>Участников: %{x:,}<br>Число проведений: %{customdata}<extra></extra>"}],{margin:{l:220,r:25,t:20,b:55},xaxis:{title:"Участники",rangemode:"tozero"},yaxis:{automargin:true}});
+    A.plot("community-races",[{type:"bar",orientation:"h",x:races.map(row => row.starts),y:races.map(row => row.race_title),customdata:races.map(row => row.editions),marker:{color:"#5d8c46"},hovertemplate:"%{y}<br>Участников: %{x:,}<br>Число проведений: %{customdata}<extra></extra>"}],{margin:{l:220,r:25,t:20,b:55},xaxis:{title:"Участники",rangemode:"tozero"},yaxis:{automargin:true}});
   }
 
   async function ensureClub() {
