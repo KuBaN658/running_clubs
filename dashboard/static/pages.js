@@ -51,15 +51,18 @@
         ${A.card("community-races","Участники по мероприятиям","Суммарное число участий в каждом мероприятии за выбранный период. Один человек учитывается в каждом году; в подсказке указано, сколько раз проводилось мероприятие.",{wide:true,height:Math.max(340,120+data.races.length*30),tag:"За выбранный период"})}
       </div>`;
     A.bindFilters(state, A.renderRoute);
-    A.$("#club-metric").addEventListener("change", event => { state.club_metric = event.target.value; A.renderRoute(); });
+    A.$("#club-metric").addEventListener("change", event => { state.club_metric = event.target.value; plotTopClubs(); });
     const years = data.annual.map(row => row.year);
     A.plot("community-annual",[
       {type:"bar",name:"Участия",x:years,y:data.annual.map(row => row.starts),marker:{color:"#b7df78"},hovertemplate:"%{x}<br>Участия: %{y:,}<extra></extra>"},
       {type:"scatter",mode:"lines+markers",name:"Уникальные спортсмены",x:years,y:data.annual.map(row => row.athletes),yaxis:"y2",line:{color:"#285a42",width:3},marker:{size:7},hovertemplate:"%{x}<br>Спортсмены: %{y:,}<extra></extra>"}
     ],{margin:{r:64},yaxis:{title:"Участия",rangemode:"tozero"},yaxis2:{title:"Спортсмены",overlaying:"y",side:"right",showgrid:false,rangemode:"tozero",automargin:true},xaxis:{dtick:1},bargap:.32,legend:{orientation:"h",y:1.12}});
-    const clubs = [...data.top_clubs].reverse();
-    A.plot("community-clubs",[{type:"bar",orientation:"h",x:clubs.map(row => row[state.club_metric]),y:clubs.map(row => row.name),customdata:clubs.map(row => [row.id,row.starts,row.athletes]),marker:{color:"#5d8c46"},hovertemplate:"%{y}<br>Участия: %{customdata[1]:,}<br>Спортсмены: %{customdata[2]:,}<extra></extra>"}],{margin:{l:180,r:25,t:20,b:45},xaxis:{title:state.club_metric === "starts" ? "Участия" : "Уникальные спортсмены"},yaxis:{automargin:true}});
-    if (clubs.length) A.$("#community-clubs").on("plotly_click", event => {
+    const plotTopClubs = () => {
+      const clubs = [...data.top_clubs].reverse();
+      A.plot("community-clubs",[{type:"bar",orientation:"h",x:clubs.map(row => row[state.club_metric]),y:clubs.map(row => row.name),customdata:clubs.map(row => [row.id,row.starts,row.athletes]),marker:{color:"#5d8c46"},hovertemplate:"%{y}<br>Участия: %{customdata[1]:,}<br>Спортсмены: %{customdata[2]:,}<extra></extra>"}],{margin:{l:180,r:25,t:20,b:45},xaxis:{title:state.club_metric === "starts" ? "Участия" : "Уникальные спортсмены"},yaxis:{automargin:true}});
+    };
+    plotTopClubs();
+    if (data.top_clubs.length) A.$("#community-clubs").on("plotly_click", event => {
       const id = event.points[0].customdata[0], name = event.points[0].y;
       A.state.club.id = id; A.state.club.name = name; A.state.club.performance_distance = ""; A.navigate("club");
     });
@@ -115,7 +118,13 @@
     selectClub.display = () => state.name;
     A.bindSearch("club-search","club",selectClub);
     A.bindFilters(state,A.renderRoute);
-    A.$("#performance-distance")?.addEventListener("change",event => { state.performance_distance=event.target.value; A.renderRoute(); });
+    A.$("#performance-distance")?.addEventListener("change", async event => {
+      state.performance_distance=event.target.value;
+      try {
+        const updated = await A.api("/api/club",A.params(state,["id","from","to","kind","gender","performance_distance"]));
+        plotPerformance(updated.performance);
+      } catch (error) { A.toast(error.message,true); }
+    });
     A.$$('[data-athlete]').forEach(row => row.addEventListener("click",() => {
       Object.assign(A.state.athlete,{id:row.dataset.athlete,name:row.dataset.name,progress_distance:"",selected_result:null,distance_key:"all"}); A.navigate("athlete");
     }));
@@ -129,8 +138,11 @@
     A.plot("club-demographics",genderTraces(data.demographics),{barmode:"group",yaxis:{title:"Спортсмены",rangemode:"tozero"},xaxis:{title:"Возраст"}});
     const distances = data.distances.slice(0,12).reverse();
     A.plot("club-distances",[{type:"bar",orientation:"h",x:distances.map(row => row.starts),y:distances.map(row => A.labels.distanceName(row.distance_key)),customdata:distances.map(row => row.athletes),marker:{color:"#8dd9bc"},hovertemplate:"%{y}<br>Участия: %{x:,}<br>Спортсмены: %{customdata:,}<extra></extra>"}],{margin:{l:80,r:20,t:20,b:45},xaxis:{title:"Участия"}});
-    const paceValues = data.performance.map(row => row.median_pace);
-    A.plot("club-performance",[{type:"scatter",mode:"lines+markers",x:data.performance.map(row => row.year),y:paceValues,customdata:data.performance.map(row => row.finishers),line:{color:"#5d8c46",width:3},marker:{size:8},hovertemplate:"%{x}<br>Медианный темп: %{text}<br>Финишеров: %{customdata:,}<extra></extra>",text:paceValues.map(A.pace)}],{xaxis:{dtick:1,title:"Год"},yaxis:{title:"Медианный темп",...axisTicks(paceValues,true)}});
+    const plotPerformance = rows => {
+      const paceValues = rows.map(row => row.median_pace);
+      A.plot("club-performance",[{type:"scatter",mode:"lines+markers",x:rows.map(row => row.year),y:paceValues,customdata:rows.map(row => row.finishers),line:{color:"#5d8c46",width:3},marker:{size:8},hovertemplate:"%{x}<br>Медианный темп: %{text}<br>Финишеров: %{customdata:,}<extra></extra>",text:paceValues.map(A.pace)}],{xaxis:{dtick:1,title:"Год"},yaxis:{title:"Медианный темп",...axisTicks(paceValues,true)}});
+    };
+    plotPerformance(data.performance);
   }
 
   async function ensureCompare() {
@@ -182,17 +194,29 @@
     selectA.display=()=>state.a_name; selectB.display=()=>state.b_name;
     A.bindSearch("compare-a","club",selectA); A.bindSearch("compare-b","club",selectB); A.bindFilters(state,A.renderRoute);
     A.$("#swap-clubs").addEventListener("click",()=>{[state.a,state.b]=[state.b,state.a];[state.a_name,state.b_name]=[state.b_name,state.a_name];state.performance_distance="";A.renderRoute();});
-    A.$("#annual-metric").addEventListener("change",event=>{state.annual_metric=event.target.value;A.renderRoute();});
-    A.$("#compare-performance-distance")?.addEventListener("change",event=>{state.performance_distance=event.target.value;A.renderRoute();});
-    const metric=state.annual_metric;
-    A.plot("compare-annual",[[first,"#5d8c46","A"],[second,"#efaa72","B"]].map(([set,color,prefix])=>({type:"scatter",mode:"lines+markers",name:`${prefix} · ${set.club.name}`,x:set.annual.map(row=>row.year),y:set.annual.map(row=>row[metric]),line:{color,width:3},hovertemplate:`%{x}<br>${prefix}: %{y:,}<extra></extra>`})),{xaxis:{dtick:1},yaxis:{title:metric === "starts" ? "Участия" : "Спортсмены",rangemode:"tozero"}});
+    A.$("#annual-metric").addEventListener("change",event=>{state.annual_metric=event.target.value;plotAnnual();});
+    A.$("#compare-performance-distance")?.addEventListener("change",async event=>{
+      state.performance_distance=event.target.value;
+      try {
+        const updated = await A.api("/api/compare",A.params(state,["a","b","from","to","kind","performance_distance"]));
+        plotPerformance(updated.first,updated.second);
+      } catch (error) { A.toast(error.message,true); }
+    });
+    const plotAnnual = () => {
+      const metric=state.annual_metric;
+      A.plot("compare-annual",[[first,"#5d8c46","A"],[second,"#efaa72","B"]].map(([set,color,prefix])=>({type:"scatter",mode:"lines+markers",name:`${prefix} · ${set.club.name}`,x:set.annual.map(row=>row.year),y:set.annual.map(row=>row[metric]),line:{color,width:3},hovertemplate:`%{x}<br>${prefix}: %{y:,}<extra></extra>`})),{xaxis:{dtick:1},yaxis:{title:metric === "starts" ? "Участия" : "Спортсмены",rangemode:"tozero"}});
+    };
+    plotAnnual();
     A.plot("compare-retention",[[first,"#5d8c46","A"],[second,"#efaa72","B"]].map(([set,color,prefix])=>{const rows=oneYear(set.cohorts);return {type:"scatter",mode:"lines+markers",name:`${prefix} · ${set.club.name}`,x:rows.map(row=>row.x),y:rows.map(row=>row.y),customdata:rows.map(row=>row.size),line:{color,width:3},hovertemplate:`Когорта %{x}<br>${prefix}: %{y:.1f}%<br>Размер когорты: %{customdata:,}<extra></extra>`};}),{xaxis:{dtick:1,title:"Год первого старта"},yaxis:{title:"Вернулись через год, %",range:[0,105]}});
     const ageBands=A.state.meta.age_bands.filter(band=>band!=="unknown");
     A.plot("compare-demographics",[[first,"A · ","#5d8c46"],[second,"B · ","#efaa72"]].map(([set,prefix,color])=>({type:"bar",name:prefix+set.club.name,x:ageBands.map(band=>A.labels.ages[band]),y:ageBands.map(band=>set.demographics.filter(row=>row.age_band===band).reduce((sum,row)=>sum+row.athletes,0)),marker:{color},hovertemplate:"%{x}<br>"+prefix+"%{y:,} спортсменов<extra></extra>"})),{barmode:"group",yaxis:{title:"Спортсмены"},xaxis:{title:"Возраст"}});
     const distanceKeys=[...new Set([...first.distances,...second.distances].map(row=>row.distance_key))].filter(key=>key!=="unknown").sort((a,b)=>Math.max(first.distances.find(row=>row.distance_key===a)?.starts||0,second.distances.find(row=>row.distance_key===a)?.starts||0)-Math.max(first.distances.find(row=>row.distance_key===b)?.starts||0,second.distances.find(row=>row.distance_key===b)?.starts||0)).slice(0,10);
     A.plot("compare-distances",[[first,"A · ","#5d8c46"],[second,"B · ","#efaa72"]].map(([set,prefix,color])=>({type:"bar",name:prefix+set.club.name,x:distanceKeys.map(A.labels.distanceName),y:distanceKeys.map(key=>set.distances.find(row=>row.distance_key===key)?.starts||0),marker:{color},hovertemplate:"%{x}<br>"+prefix+"%{y:,} участий<extra></extra>"})),{barmode:"group",yaxis:{title:"Участия"},xaxis:{title:"Дистанция"}});
-    const firstPace=first.performance.map(row=>row.median_pace),secondPace=second.performance.map(row=>row.median_pace);
-    A.plot("compare-performance",[[first,firstPace,"A","#5d8c46"],[second,secondPace,"B","#efaa72"]].map(([set,values,prefix,color])=>({type:"scatter",mode:"lines+markers",name:`${prefix} · ${set.club.name}`,x:set.performance.map(row=>row.year),y:values,text:values.map(A.pace),customdata:set.performance.map(row=>row.finishers),line:{color,width:3},hovertemplate:`%{x}<br>${prefix}: %{text}<br>Финишеров: %{customdata:,}<extra></extra>`})),{xaxis:{dtick:1,title:"Год"},yaxis:{title:"Медианный темп",...axisTicks([...firstPace,...secondPace],true)}});
+    const plotPerformance = (a,b) => {
+      const firstPace=a.performance.map(row=>row.median_pace),secondPace=b.performance.map(row=>row.median_pace);
+      A.plot("compare-performance",[[a,firstPace,"A","#5d8c46"],[b,secondPace,"B","#efaa72"]].map(([set,values,prefix,color])=>({type:"scatter",mode:"lines+markers",name:`${prefix} · ${set.club.name}`,x:set.performance.map(row=>row.year),y:values,text:values.map(A.pace),customdata:set.performance.map(row=>row.finishers),line:{color,width:3},hovertemplate:`%{x}<br>${prefix}: %{text}<br>Финишеров: %{customdata:,}<extra></extra>`})),{xaxis:{dtick:1,title:"Год"},yaxis:{title:"Медианный темп",...axisTicks([...firstPace,...secondPace],true)}});
+    };
+    plotPerformance(first,second);
   }
 
   async function ensureAthlete() {
