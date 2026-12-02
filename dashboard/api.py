@@ -270,6 +270,7 @@ class DashboardAPI:
                     """,
                     list(filters),
                 )
+            distance_profile = self._distance_profile(connection, club_id, kind, gender, start, end)
         athlete_sets = [self._ids(row["athletes"]) for row in yearly]
         newcomer_sets = [self._ids(row["newcomers"]) for row in yearly]
         annual = [
@@ -361,6 +362,7 @@ class DashboardAPI:
             "performance": performance,
             "performance_distance": performance_distance,
             "performance_options": performance_options,
+            "distance_profile": distance_profile,
             "roster": roster_rows,
         }
 
@@ -425,9 +427,6 @@ class DashboardAPI:
                 }
             )
         shared.sort(key=lambda row: row["event_date"], reverse=True)
-        with self.connection() as connection:
-            left["distance_profile"] = self._distance_profile(connection, first, kind, gender, start, end)
-            right["distance_profile"] = self._distance_profile(connection, second, kind, gender, start, end)
         return {
             "first": left,
             "second": right,
@@ -441,7 +440,8 @@ class DashboardAPI:
     ) -> list[dict]:
         rows = connection.execute(
             """
-            SELECT distance_group AS bucket, COUNT(*) AS starts
+            SELECT distance_group AS bucket, COUNT(*) AS starts,
+                   COUNT(DISTINCT athlete_id) AS athletes
             FROM starts
             WHERE is_primary = 1 AND club_id = ?
                   AND (? = 'all' OR kind = ?)
@@ -452,9 +452,13 @@ class DashboardAPI:
             """,
             (club_id, kind, kind, gender, gender, start, end),
         ).fetchall()
-        counts = {row["bucket"]: row["starts"] for row in rows}
+        counts = {row["bucket"]: row for row in rows}
         return [
-            {"bucket": bucket, "starts": counts.get(bucket, 0)}
+            {
+                "bucket": bucket,
+                "starts": counts[bucket]["starts"] if bucket in counts else 0,
+                "athletes": counts[bucket]["athletes"] if bucket in counts else 0,
+            }
             for bucket in DISTANCE_BUCKETS
         ]
 
