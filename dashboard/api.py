@@ -14,10 +14,6 @@ from dashboard.precompute import unpack_numbers
 AGE_BANDS = ["under_18", "18_24", "25_34", "35_44", "45_54", "55_64", "65_plus", "unknown"]
 DISTANCE_GROUPS = ["speed", "5", "10", "15", "21.1", "42.2", "trail", "other", "unknown"]
 DISTANCE_BUCKETS = ("speed", "5", "10", "15", "21.1", "42.2", "trail")
-MONTH_NAMES = (
-    "январь", "февраль", "март", "апрель", "май", "июнь",
-    "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
-)
 
 
 class DashboardAPI:
@@ -326,37 +322,27 @@ class DashboardAPI:
             distance["athletes"] = len(distance.pop("_athletes"))
             distances.append(distance)
         distances.sort(key=lambda row: -row["starts"])
-        grouped_events: dict[int, dict] = {}
+        grouped_events: dict[str, dict] = {}
         for row in race_rows:
             event = grouped_events.setdefault(
-                row["race_id"],
+                row["race_title"],
                 {
-                    "race_id": row["race_id"],
                     "race_title": row["race_title"],
-                    "event_date": row["event_date"],
-                    "year": row["year"],
                     "starts": 0,
-                    "_athletes": set(),
+                    "_yearly_athletes": {},
                 },
             )
             event["starts"] += row["starts"]
-            event["_athletes"].update(self._ids(row["athletes"]))
-        editions_per_year: dict[tuple[str, int], int] = {}
+            event["_yearly_athletes"].setdefault(row["year"], set()).update(
+                self._ids(row["athletes"])
+            )
+        top_events = []
         for event in grouped_events.values():
-            key = (event["race_title"], event["year"])
-            editions_per_year[key] = editions_per_year.get(key, 0) + 1
-            event["athletes"] = len(event.pop("_athletes"))
-        top_events = sorted(
-            grouped_events.values(),
-            key=lambda row: (-row["athletes"], row["event_date"], row["race_title"]),
-        )
-        for event in top_events:
-            key = (event["race_title"], event["year"])
-            if editions_per_year[key] > 1:
-                month = MONTH_NAMES[int(event["event_date"][5:7]) - 1]
-                event["label"] = f'{event["race_title"]} · {month} {event["year"]}'
-            else:
-                event["label"] = f'{event["race_title"]} · {event["year"]}'
+            by_year = event.pop("_yearly_athletes")
+            event["athletes"] = sum(len(athletes) for athletes in by_year.values())
+            event["label"] = event["race_title"]
+            top_events.append(event)
+        top_events.sort(key=lambda row: (-row["athletes"], row["race_title"]))
         finish_counts: dict[str, int] = {}
         for row in performance_rows:
             if row["distance_key"] in DISTANCE_BUCKETS:
@@ -408,7 +394,7 @@ class DashboardAPI:
             "performance_distance": performance_distance,
             "performance_options": performance_options,
             "distance_profile": distance_profile,
-            "top_events": top_events[:10],
+            "top_events": top_events,
             "roster": roster_rows,
         }
 

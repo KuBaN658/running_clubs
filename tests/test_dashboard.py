@@ -194,7 +194,7 @@ class DashboardBuildTests(unittest.TestCase):
             )
 
 
-    def test_club_top_events_adds_year_and_disambiguates_repeated_names(self) -> None:
+    def test_club_top_events_sums_athletes_across_years(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             source = root / "source.sqlite"
@@ -251,11 +251,7 @@ class DashboardBuildTests(unittest.TestCase):
             events = api.club(club_id, {"from": "2025", "to": "2026"})["top_events"]
             self.assertEqual(
                 [(row["label"], row["athletes"], row["starts"]) for row in events],
-                [
-                    ("Скорость · декабрь 2026", 3, 4),
-                    ("Скорость · ноябрь 2026", 2, 2),
-                    ("Скорость · 2025", 1, 1),
-                ],
+                [("Скорость", 4, 7)],
             )
 
     def test_build_tolerates_results_without_places(self) -> None:
