@@ -139,8 +139,8 @@
     A.plot("club-top-events",[{type:"bar",orientation:"h",x:topEvents.map(row => row.athletes),y:topEvents.map(row => row.label),customdata:topEvents.map(row => row.starts),marker:{color:"#5d8c46"},hovertemplate:"%{y}<br>Спортсмены: %{x:,}<br>Участия: %{customdata:,}<extra></extra>"}],{margin:{l:250,r:25,t:20,b:55},xaxis:{title:"Уникальные спортсмены",rangemode:"tozero"},yaxis:{automargin:true}});
     A.heatmap("club-cohorts",data.cohorts,"Вернулись в клуб");
     A.plot("club-demographics",genderTraces(data.demographics),{barmode:"group",yaxis:{title:"Спортсмены",rangemode:"tozero"},xaxis:{title:"Возраст"}});
-    const distances = [...data.distance_profile].reverse();
-    A.plot("club-distances",[{type:"bar",orientation:"h",x:distances.map(row => row.starts),y:distances.map(row => A.labels.distances[row.bucket] || row.bucket),customdata:distances.map(row => row.athletes),marker:{color:"#8dd9bc"},hovertemplate:"%{y}<br>Участия: %{x:,}<br>Спортсмены: %{customdata:,}<extra></extra>"}],{margin:{l:110,r:20,t:20,b:45},xaxis:{title:"Участия",rangemode:"tozero"}});
+    const distances = [...data.distance_profile].sort((a, b) => a.starts - b.starts);
+    A.plot("club-distances",[{type:"bar",orientation:"h",x:distances.map(row => row.starts),y:distances.map(row => A.labels.distances[row.bucket] || row.bucket),customdata:distances.map(row => row.athletes),marker:{color:distances.map((_, index) => A.palette[index % A.palette.length])},hovertemplate:"%{y}<br>Участия: %{x:,}<br>Спортсмены: %{customdata:,}<extra></extra>"}],{margin:{l:110,r:20,t:20,b:45},xaxis:{title:"Участия",rangemode:"tozero"}});
     const plotPerformance = rows => {
       const paceValues = rows.map(row => row.median_pace);
       A.plot("club-performance",[{type:"scatter",mode:"lines+markers",x:rows.map(row => row.year),y:paceValues,customdata:rows.map(row => row.finishers),line:{color:"#5d8c46",width:3},marker:{size:8},hovertemplate:"%{x}<br>Медианный темп: %{text}<br>Финишеров: %{customdata:,}<extra></extra>",text:paceValues.map(A.pace)}],{xaxis:{dtick:1,title:"Год"},yaxis:{title:"Медианный темп",...axisTicks(paceValues,true)}});

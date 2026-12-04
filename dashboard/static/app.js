@@ -3,6 +3,7 @@
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const esc = (value) => String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
   const fmt = value => new Intl.NumberFormat("ru-RU").format(Number(value) || 0);
+  const palette = ["#5d8c46", "#efaa72", "#7fa8ee", "#8dd9bc", "#a58bd4", "#d3d95b"];
   const pct = (value, total) => total ? `${Math.round(100 * value / total)}%` : "—";
   const time = seconds => {
     if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) return "—";
@@ -161,7 +162,7 @@
       margin: {l:55, r:24, t:18, b:52},
       paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
       font: {family:'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', color:"#68766f", size:11},
-      colorway: ["#5d8c46", "#efaa72", "#7fa8ee", "#8dd9bc", "#a58bd4", "#d3d95b"],
+      colorway: palette,
       hoverlabel: {bgcolor:"#153b2e", bordercolor:"#153b2e", font:{color:"#fff", size:12}},
       legend: {orientation:"h", y:1.12, x:0, font:{size:10}},
       xaxis: {gridcolor:"#edf0eb", zerolinecolor:"#dfe5dd", fixedrange:false},
@@ -230,5 +231,5 @@
   window.addEventListener("hashchange", () => { state.meta && window.scrollTo(0,0); renderRoute(); });
   window.addEventListener("DOMContentLoaded", renderRoute);
 
-  window.App = {state, api, params, loading, renderRoute, navigate, toast, esc, fmt, pct, time, pace, date, labels, years, options, yearFilters, bindFilters, searchField, bindSearch, kpi, card, plot, heatmap, tableEmpty, $, $$};
+  window.App = {state, api, params, loading, renderRoute, navigate, toast, esc, fmt, pct, time, pace, date, labels, years, options, yearFilters, bindFilters, searchField, bindSearch, kpi, card, plot, heatmap, tableEmpty, palette, $, $$};
 })();
