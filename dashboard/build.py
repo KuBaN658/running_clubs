@@ -8,28 +8,32 @@ import sqlite3
 
 from dashboard.precompute import precompute
 import tempfile
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 from pathlib import Path
+from statistics import median
 
 from dashboard.normalize import (
     START_YEAR,
     ClubNormalizer,
     age_band,
     base_category,
+    birth_date_interval,
     classify_kind,
     clean_text,
-    cluster_birth_years,
     competition_key,
     distance_group,
     distance_key,
+    estimated_birth_year,
     fold,
+    intersect_birth_date_intervals,
     parse_distance,
     stage_of,
     stable_id,
     team_name,
 )
 
-BUILD_VERSION = 6
+BUILD_VERSION = 7
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SOURCE = ROOT / "data" / "runc.sqlite"
 DEFAULT_CACHE = ROOT / "dashboard" / ".cache" / "dashboard.sqlite"
@@ -262,7 +266,7 @@ def _build(source: Path, temporary: Path, fingerprint: str, started: datetime) -
         "INSERT INTO clubs (id, name, name_search) VALUES (?, ?, ?)", normalizer.rows()
     )
     _assign_athletes(destination)
-    print("Спортсмены различены по имени, полу и возрастным интервалам", flush=True)
+    print("Спортсмены различены по имени, полу, дате рождения, клубу и темпу", flush=True)
     destination.execute(
         "UPDATE starts SET participant_id = COALESCE(athlete_id, 'team:' || COALESCE(club_id, '') || ':' || name_search)"
     )
@@ -324,6 +328,71 @@ def _build(source: Path, temporary: Path, fingerprint: str, started: datetime) -
     destination.close()
 
 
+@dataclass(slots=True)
+class _AthleteProfile:
+    anchor_id: int
+    birth_interval: tuple[date, date] | None = None
+    club_ids: set[str] = field(default_factory=set)
+    event_ids: set[int] = field(default_factory=set)
+    paces: dict[str, list[int]] = field(default_factory=dict)
+
+    def accepts(self, event_id: int, interval: tuple[date, date] | None) -> bool:
+        if event_id in self.event_ids:
+            return False
+        return (
+            interval is None
+            or self.birth_interval is None
+            or intersect_birth_date_intervals(self.birth_interval, interval) is not None
+        )
+
+    def add(
+        self,
+        *,
+        event_id: int,
+        club_id: str | None,
+        distance_key: str,
+        pace_seconds: int | None,
+        interval: tuple[date, date] | None,
+    ) -> None:
+        if interval is not None:
+            self.birth_interval = intersect_birth_date_intervals(self.birth_interval, interval)
+        if club_id is not None:
+            self.club_ids.add(club_id)
+        self.event_ids.add(event_id)
+        if distance_key != "unknown" and pace_seconds is not None and 60 <= pace_seconds <= 1800:
+            history = self.paces.setdefault(distance_key, [])
+            history.append(pace_seconds)
+            del history[:-5]
+
+
+def _choose_profile(
+    candidates: list[_AthleteProfile],
+    *,
+    club_id: str | None,
+    distance_key: str,
+    pace_seconds: int | None,
+) -> _AthleteProfile:
+    if club_id is not None:
+        same_club = [profile for profile in candidates if club_id in profile.club_ids]
+        if same_club:
+            candidates = same_club
+    if (
+        len(candidates) > 1
+        and distance_key != "unknown"
+        and pace_seconds is not None
+        and 60 <= pace_seconds <= 1800
+        and all(profile.paces.get(distance_key) for profile in candidates)
+    ):
+        differences = [
+            abs(pace_seconds - median(profile.paces[distance_key]))
+            for profile in candidates
+        ]
+        best = min(differences)
+        if differences.count(best) == 1:
+            return candidates[differences.index(best)]
+    return min(candidates, key=lambda profile: profile.anchor_id)
+
+
 def _assign_athletes(connection: sqlite3.Connection) -> None:
     connection.execute(
         """
@@ -338,42 +407,69 @@ def _assign_athletes(connection: sqlite3.Connection) -> None:
     )
     cursor = connection.execute(
         """
-        SELECT result_id, name, name_search, gender, year, age
+        SELECT result_id, event_id, event_date, name, name_search, gender, age,
+               club_id, distance_key, pace_seconds
         FROM starts WHERE kind != 'relay'
-        ORDER BY name_search, gender, result_id
+        ORDER BY name_search, gender, event_date, result_id
         """
     )
     current_key = None
-    observations = []
+    profiles: list[_AthleteProfile] = []
     display_name = ""
     updates = []
     athlete_rows = []
 
     def flush() -> None:
-        nonlocal observations, updates, athlete_rows
-        if not observations:
+        nonlocal profiles
+        if not profiles:
             return
         name_search, gender = current_key
-        for birth_year, result_ids in cluster_birth_years(observations):
-            identity = f"{name_search}|{gender or 'unknown'}|{birth_year or 'unknown'}"
+        for profile in profiles:
+            identity = f"{name_search}|{gender or 'unknown'}|{profile.anchor_id}"
             athlete_id = stable_id("athlete", identity)
+            birth_year = estimated_birth_year(profile.birth_interval)
             athlete_rows.append((athlete_id, display_name, name_search, gender, birth_year))
-            updates.extend((athlete_id, result_id) for result_id in result_ids)
-        observations = []
+        profiles = []
+
+    def flush_updates() -> None:
+        if updates:
+            connection.executemany("UPDATE starts SET athlete_id = ? WHERE result_id = ?", updates)
+            updates.clear()
 
     for row in cursor:
         key = (row["name_search"], row["gender"])
         if key != current_key:
             flush()
+            flush_updates()
             current_key = key
             display_name = row["name"]
-        observations.append((row["result_id"], row["year"], row["age"]))
+        interval = birth_date_interval(row["event_date"], row["age"])
+        candidates = [
+            profile for profile in profiles if profile.accepts(row["event_id"], interval)
+        ]
+        if candidates:
+            profile = _choose_profile(
+                candidates,
+                club_id=row["club_id"],
+                distance_key=row["distance_key"],
+                pace_seconds=row["pace_seconds"],
+            ) if len(candidates) > 1 else candidates[0]
+        else:
+            profile = _AthleteProfile(anchor_id=row["result_id"])
+            profiles.append(profile)
+        profile.add(
+            event_id=row["event_id"],
+            club_id=row["club_id"],
+            distance_key=row["distance_key"],
+            pace_seconds=row["pace_seconds"],
+            interval=interval,
+        )
+        identity = f"{row['name_search']}|{row['gender'] or 'unknown'}|{profile.anchor_id}"
+        updates.append((stable_id("athlete", identity), row["result_id"]))
         if len(updates) >= 10000:
-            connection.executemany("UPDATE starts SET athlete_id = ? WHERE result_id = ?", updates)
-            updates.clear()
+            flush_updates()
     flush()
-    if updates:
-        connection.executemany("UPDATE starts SET athlete_id = ? WHERE result_id = ?", updates)
+    flush_updates()
     connection.executemany(
         "INSERT INTO athletes (id, name, name_search, gender, birth_year) VALUES (?, ?, ?, ?, ?)",
         athlete_rows,

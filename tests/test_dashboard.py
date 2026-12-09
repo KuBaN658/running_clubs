@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 from dashboard.api import DashboardAPI
@@ -8,9 +9,11 @@ from dashboard.build import build_dashboard, needs_build
 from dashboard.normalize import (
     ClubNormalizer,
     base_category,
+    birth_date_interval,
     classify_kind,
-    cluster_birth_years,
     distance_key,
+    estimated_birth_year,
+    intersect_birth_date_intervals,
     parse_distance,
     stage_of,
 )
@@ -50,12 +53,30 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertNotEqual(first, unrelated)
 
-    def test_birth_year_intervals_join_one_person_and_split_disjoint_people(self) -> None:
-        one = cluster_birth_years([(1, 2025, 30), (2, 2026, 31)])
-        self.assertEqual(len(one), 1)
-        self.assertEqual(one[0][0], 1994)
-        two = cluster_birth_years([(1, 2025, 45), (2, 2025, 25)])
-        self.assertEqual(len(two), 2)
+    def test_birth_date_interval_uses_the_exact_event_date(self) -> None:
+        self.assertEqual(
+            birth_date_interval("2025-06-15", 30),
+            (date(1994, 6, 16), date(1995, 6, 15)),
+        )
+        self.assertEqual(
+            birth_date_interval("2024-02-29", 30),
+            (date(1993, 3, 1), date(1994, 2, 28)),
+        )
+
+    def test_birth_date_intervals_join_one_person_and_split_disjoint_people(self) -> None:
+        interval = birth_date_interval("2025-04-06", 43)
+        for event_date, age in (("2025-07-19", 44), ("2026-10-11", 45)):
+            interval = intersect_birth_date_intervals(
+                interval, birth_date_interval(event_date, age)
+            )
+        self.assertEqual(interval, (date(1981, 4, 7), date(1981, 7, 19)))
+        self.assertEqual(estimated_birth_year(interval), 1981)
+        self.assertIsNone(
+            intersect_birth_date_intervals(
+                birth_date_interval("2025-06-15", 45),
+                birth_date_interval("2025-06-15", 25),
+            )
+        )
 
 
 class DashboardBuildTests(unittest.TestCase):
@@ -294,6 +315,125 @@ class DashboardBuildTests(unittest.TestCase):
             for row in roster:
                 self.assertEqual(row["podiums"], 0)
                 self.assertIsNone(row["best_place"])
+
+
+    def test_identity_resolution_uses_club_and_separates_same_event_namesakes(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source.sqlite"
+            cache = root / "cache.sqlite"
+            connection = connect(source)
+
+            def add_event(number: int, event_date: str) -> int:
+                race_id = upsert_race(
+                    connection, slug=f"identity-{number}", title="Забег", city="Москва",
+                    start_date=event_date, end_date=None,
+                    source_url=f"https://results.runc.run/event/identity-{number}/overview/",
+                )
+                return upsert_event(
+                    connection, race_id=race_id, source_distance_id=1,
+                    title="Забег", event_date=event_date, city="Москва",
+                    distance_km=10.0, distance_label="10 км", discipline="run",
+                )
+
+            def add_result(event_id: int, age: int, bib: str, club: str | None = None) -> int:
+                result_id = upsert_finisher(
+                    connection, event_id=event_id, name="Сергеев Дмитрий", gender="M", age=age,
+                    bib_number=bib, country="Россия", pace_seconds=300,
+                    finish_time_seconds=3000, overall_place=int(bib),
+                )
+                if club is not None:
+                    connection.execute(
+                        "UPDATE results SET club = ? WHERE id = ?", (club, result_id)
+                    )
+                return result_id
+
+            first = add_result(add_event(1, "2024-04-01"), 42, "1")
+            hse = "Беговой клуб НИУ ВШЭ"
+            april = add_result(add_event(2, "2025-04-06"), 43, "1", hse)
+            night = add_event(3, "2025-06-21")
+            night_hse = add_result(night, 43, "1", hse)
+            night_other = add_result(night, 43, "2")
+            unrelated = add_result(add_event(4, "2025-07-05"), 45, "1")
+            july = add_result(add_event(5, "2025-07-19"), 44, "1", hse)
+            october = add_result(add_event(6, "2026-10-11"), 45, "1", hse)
+            connection.commit()
+            connection.close()
+
+            self.assertTrue(build_dashboard(source, cache, force=True))
+            stored = sqlite3.connect(cache)
+            stored.row_factory = sqlite3.Row
+            ids = {
+                result_id: stored.execute(
+                    "SELECT athlete_id FROM starts WHERE result_id = ?", (result_id,)
+                ).fetchone()[0]
+                for result_id in (first, april, night_hse, night_other, unrelated, july, october)
+            }
+            self.assertEqual(len({ids[key] for key in (first, april, night_hse, july, october)}), 1)
+            self.assertNotEqual(ids[night_other], ids[night_hse])
+            self.assertNotEqual(ids[unrelated], ids[night_hse])
+            self.assertEqual(
+                stored.execute(
+                    "SELECT birth_year FROM athletes WHERE id = ?", (ids[night_hse],)
+                ).fetchone()[0],
+                1981,
+            )
+            club_id = stored.execute(
+                "SELECT club_id FROM starts WHERE result_id = ?", (april,)
+            ).fetchone()[0]
+            stored.close()
+
+            api = DashboardAPI(source, cache)
+            profile = api.club(club_id, {})
+            self.assertEqual(profile["summary"]["athletes"], 1)
+            self.assertEqual(profile["roster"][0]["starts"], 4)
+
+    def test_identity_resolution_uses_pace_after_club_tie(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source.sqlite"
+            cache = root / "cache.sqlite"
+            connection = connect(source)
+
+            def add_event(number: int, event_date: str) -> int:
+                race_id = upsert_race(
+                    connection, slug=f"pace-{number}", title="Забег", city="Москва",
+                    start_date=event_date, end_date=None,
+                    source_url=f"https://results.runc.run/event/pace-{number}/overview/",
+                )
+                return upsert_event(
+                    connection, race_id=race_id, source_distance_id=1,
+                    title="Забег", event_date=event_date, city="Москва",
+                    distance_km=10.0, distance_label="10 км", discipline="run",
+                )
+
+            def add_result(event_id: int, age: int, bib: str, pace: int) -> int:
+                result_id = upsert_finisher(
+                    connection, event_id=event_id, name="Иванов Иван", gender="M", age=age,
+                    bib_number=bib, country="Россия", pace_seconds=pace,
+                    finish_time_seconds=pace * 10, overall_place=int(bib),
+                )
+                connection.execute("UPDATE results SET club = 'Runlab' WHERE id = ?", (result_id,))
+                return result_id
+
+            first_event = add_event(1, "2024-01-01")
+            fast = add_result(first_event, 30, "1", 300)
+            slow = add_result(first_event, 30, "2", 360)
+            later = add_result(add_event(2, "2025-01-01"), 31, "1", 305)
+            connection.commit()
+            connection.close()
+
+            self.assertTrue(build_dashboard(source, cache, force=True))
+            stored = sqlite3.connect(cache)
+            ids = {
+                result_id: stored.execute(
+                    "SELECT athlete_id FROM starts WHERE result_id = ?", (result_id,)
+                ).fetchone()[0]
+                for result_id in (fast, slow, later)
+            }
+            stored.close()
+            self.assertEqual(ids[later], ids[fast])
+            self.assertNotEqual(ids[later], ids[slow])
 
 
 if __name__ == "__main__":

@@ -5,8 +5,8 @@ import json
 import re
 import unicodedata
 from collections import Counter
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Iterable
 
 START_YEAR = 2018
 
@@ -237,32 +237,35 @@ def age_band(age: int | None) -> str:
     return "65_plus"
 
 
-def cluster_birth_years(
-    observations: Iterable[tuple[int, int, int | None]],
-) -> list[tuple[int | None, list[int]]]:
-    known = []
-    unknown = []
-    for result_id, year, age in observations:
-        if age is None or not 3 <= age <= 100:
-            unknown.append(result_id)
-            continue
-        known.append((year - age - 1, year - age, result_id))
-    known.sort()
-    clusters: list[dict[str, object]] = []
-    for low, high, result_id in known:
-        if clusters and low <= int(clusters[-1]["high"]):
-            clusters[-1]["high"] = min(int(clusters[-1]["high"]), high)
-            clusters[-1]["low"] = max(int(clusters[-1]["low"]), low)
-            clusters[-1]["ids"].append(result_id)  # type: ignore[union-attr]
-        else:
-            clusters.append({"low": low, "high": high, "ids": [result_id]})
-    result = [
-        ((int(group["low"]) + int(group["high"])) // 2, group["ids"])
-        for group in clusters
-    ]
-    if unknown:
-        if len(result) == 1:
-            result[0][1].extend(unknown)
-        else:
-            result.append((None, unknown))
-    return result
+def _years_before(value: date, years: int) -> date:
+    try:
+        return value.replace(year=value.year - years)
+    except ValueError:
+        return value.replace(year=value.year - years, day=28)
+
+
+def birth_date_interval(event_date: str, age: int | None) -> tuple[date, date] | None:
+    if age is None or not 3 <= age <= 100:
+        return None
+    day = date.fromisoformat(event_date)
+    return _years_before(day, age + 1) + timedelta(days=1), _years_before(day, age)
+
+
+def intersect_birth_date_intervals(
+    first: tuple[date, date] | None,
+    second: tuple[date, date] | None,
+) -> tuple[date, date] | None:
+    if first is None:
+        return second
+    if second is None:
+        return first
+    low = max(first[0], second[0])
+    high = min(first[1], second[1])
+    return (low, high) if low <= high else None
+
+
+def estimated_birth_year(interval: tuple[date, date] | None) -> int | None:
+    if interval is None:
+        return None
+    low, high = interval
+    return (low + (high - low) // 2).year
