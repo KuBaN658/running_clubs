@@ -86,7 +86,7 @@ class DashboardAPI:
             FROM {source}
             LEFT JOIN clubs c ON c.id = s.main_club_id
             {condition}
-            ORDER BY s.starts DESC, a.name, a.id LIMIT ?
+            ORDER BY s.starts DESC, a.name LIMIT ?
         """
         ranked = "athlete_stats s CROSS JOIN athletes a ON a.id = s.athlete_id"
         pattern = f"%{key}%"
