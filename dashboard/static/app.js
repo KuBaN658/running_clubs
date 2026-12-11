@@ -216,6 +216,7 @@
       try {
         await loadPlotly();
         if (!element.isConnected || pendingPlots.get(element) !== draw) return;
+        element.querySelector(".chart-empty")?.remove();
         await window.Plotly.react(element, traces, merged, {responsive:true, displaylogo:false, scrollZoom:true, modeBarButtonsToRemove:["lasso2d","select2d","autoScale2d"], toImageButtonOptions:{filename:`runpulse-${id}`}});
         if (onClick && element.isConnected && pendingPlots.get(element) === draw) {
           element.removeListener("plotly_click", onClick);
