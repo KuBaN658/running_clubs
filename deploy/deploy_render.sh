@@ -52,12 +52,12 @@ PY
     gzip -1 "$STAGE/$DST"
 done
 
-if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-    echo "Создаём релиз $TAG в $REPO…"
-    gh release create "$TAG" --repo "$REPO" --title "Dashboard data" --notes "Снимки SQLite-баз для сборки Docker-образа на Render. Обновляются скриптом deploy/deploy_render.sh."
+if ! gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+    echo "Создаём релиз ${TAG} в ${REPO}…"
+    gh release create "${TAG}" --repo "${REPO}" --title "Dashboard data" --notes "Снимки SQLite-баз для сборки Docker-образа на Render. Обновляются скриптом deploy/deploy_render.sh."
 fi
 
-echo "Загружаем архивы в релиз $TAG…"
+echo "Загружаем архивы в релиз ${TAG}…"
 gh release upload "$TAG" "$STAGE/runc.sqlite.gz" "$STAGE/dashboard.sqlite.gz" --repo "$REPO" --clobber
 
 RELEASE_URL="https://github.com/$REPO/releases/download/$TAG"
