@@ -172,6 +172,8 @@ class DashboardBuildTests(unittest.TestCase):
             self.assertFalse(needs_build(source, cache))
             stored = sqlite3.connect(cache)
             stored.row_factory = sqlite3.Row
+            indexes = {row[1] for row in stored.execute("PRAGMA index_list('athlete_stats')")}
+            self.assertIn("ix_athlete_stats_athlete", indexes)
             primary = stored.execute(
                 "SELECT * FROM starts WHERE kind = 'run' AND is_primary = 1 AND year = 2026"
             ).fetchall()

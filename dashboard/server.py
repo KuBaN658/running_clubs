@@ -92,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json({"error": "Маршрут не найден"}, 404)
                 return
-            self._json(data)
+            self._json(data, cacheable=self.server.readonly)
         except KeyError as error:
             self._json({"error": error.args[0]}, 404)
         except (ValueError, TypeError) as error:
@@ -111,23 +111,41 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             self.send_error(404)
             return
-        content = target.read_bytes()
+        compressed = target.with_name(target.name + ".gz")
+        has_gzip = compressed.is_file()
+        accepted = self.headers.get("Accept-Encoding", "").lower().split(",")
+        use_gzip = False
+        if has_gzip:
+            for item in accepted:
+                encoding, _, quality = item.partition(";")
+                if encoding.strip() != "gzip":
+                    continue
+                try:
+                    use_gzip = not quality or float(quality.partition("=")[2]) > 0
+                except ValueError:
+                    continue
+        content = (compressed if use_gzip else target).read_bytes()
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if target.suffix == ".js":
             content_type = "text/javascript"
         self.send_response(200)
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
-        self.send_header("Cache-Control", "no-cache" if target.suffix == ".html" else "public, max-age=3600")
+        if has_gzip:
+            self.send_header("Vary", "Accept-Encoding")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        cache_control = "private, max-age=3600" if target.parent.name == "vendor" else "no-cache"
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
         self.wfile.write(content)
 
-    def _json(self, data: object, status: int = 200) -> None:
+    def _json(self, data: object, status: int = 200, *, cacheable: bool = False) -> None:
         content = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, max-age=60" if cacheable else "no-store")
         self.end_headers()
         self.wfile.write(content)
 

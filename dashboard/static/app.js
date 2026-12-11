@@ -45,13 +45,22 @@
   };
   let routeToken = 0;
   let toastTimer;
+  let plotlyPromise;
+  const pendingPlots = new WeakMap();
+  const chartObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      chartObserver.unobserve(entry.target);
+      pendingPlots.get(entry.target)?.();
+    }
+  }, {rootMargin:"200px"});
 
   async function api(path, params = {}, options = {}) {
     const query = new URLSearchParams();
     Object.entries(params).forEach(([key, value]) => {
       if (value !== null && value !== undefined && value !== "") query.set(key, value);
     });
-    const response = await fetch(`${path}${query.size ? `?${query}` : ""}`, {method:options.method || "GET", headers:{"Accept":"application/json"}});
+    const response = await fetch(`${path}${query.size ? `?${query}` : ""}`, {method:options.method || "GET", signal:options.signal, headers:{"Accept":"application/json"}});
     const data = await response.json().catch(() => ({error:"Сервер вернул не JSON-ответ"}));
     if (!response.ok) throw new Error(data.error || `Ошибка HTTP ${response.status}`);
     return data;
@@ -62,6 +71,8 @@
   }
 
   function loading(text = "Загружаем данные и строим графики…") {
+    chartObserver.disconnect();
+    if (window.Plotly) $$("#app .js-plotly-plot").forEach(element => window.Plotly.purge(element));
     $("#app").innerHTML = `<div class="loading-page"><span class="loader"></span><p>${esc(text)}</p></div>`;
   }
 
@@ -112,15 +123,21 @@
     const input = $("input", root);
     const results = $(".search-results", root);
     let timer;
-    let request = 0;
-    const close = () => results.classList.remove("open");
+    let controller;
+    const close = () => {
+      clearTimeout(timer);
+      controller?.abort();
+      results.classList.remove("open");
+    };
     const load = async () => {
-      const current = ++request;
+      if (document.activeElement !== input) return;
+      controller?.abort();
+      const current = controller = new AbortController();
       results.innerHTML = `<div class="search-empty">Ищем…</div>`;
       results.classList.add("open");
       try {
-        const items = await api(type === "club" ? "/api/clubs" : "/api/athletes", {search:input.value === onSelect.display() ? "" : input.value, limit:30});
-        if (current !== request) return;
+        const items = await api(type === "club" ? "/api/clubs" : "/api/athletes", {search:input.value === onSelect.display() ? "" : input.value, limit:30}, {signal:current.signal});
+        if (current.signal.aborted || !root.isConnected) return;
         results.innerHTML = items.length ? items.map(item => {
           const subtitle = type === "club" ? `${fmt(item.starts)} стартов · ${fmt(item.athletes)} спортсменов · ${item.first_year}–${item.last_year}` : `${item.birth_year ? `≈ ${item.birth_year} г.р.` : "Год рождения не определён"} · ${item.club || "клуб не указан"} · ${fmt(item.starts)} стартов`;
           return `<button class="search-option" type="button" data-id="${esc(item.id)}" data-name="${esc(item.name)}"><strong>${esc(item.name)}</strong><small>${esc(subtitle)}</small></button>`;
@@ -131,11 +148,15 @@
           onSelect(button.dataset.id, button.dataset.name);
         }));
       } catch (error) {
+        if (current.signal.aborted || !root.isConnected) return;
         results.innerHTML = `<div class="search-empty">${esc(error.message)}</div>`;
       }
     };
     input.addEventListener("focus", load);
-    input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 220); });
+    input.addEventListener("input", () => {
+      close();
+      timer = setTimeout(load, 160);
+    });
     input.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
     root.addEventListener("focusout", event => {
       if (event.relatedTarget && !root.contains(event.relatedTarget)) setTimeout(close, 150);
@@ -150,11 +171,31 @@
     return `<section class="card${wide ? " wide" : ""}"><div class="card-head"><h3 class="card-title">${esc(title)}</h3><div class="card-toolbar">${toolbar}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ""}</div></div><p class="chart-note">${esc(note)}</p><div class="chart${tall ? " tall" : ""}${short ? " short" : ""}" id="${esc(id)}"${height ? ` style="height:${Number(height)}px"` : ""}></div></section>`;
   }
 
+  function loadPlotly() {
+    if (!plotlyPromise) {
+      plotlyPromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "/vendor/plotly.min.js";
+        script.onload = resolve;
+        script.onerror = () => {
+          script.remove();
+          plotlyPromise = null;
+          reject(new Error("Не удалось загрузить библиотеку графиков"));
+        };
+        document.head.append(script);
+      });
+    }
+    return plotlyPromise;
+  }
+
   function plot(id, traces, layout = {}) {
     const element = document.getElementById(id);
     if (!element) return;
     const hasData = traces.some(trace => (trace.x && trace.x.length) || (trace.y && trace.y.length) || (trace.z && trace.z.length));
     if (!hasData) {
+      chartObserver.unobserve(element);
+      pendingPlots.delete(element);
+      if (element.classList.contains("js-plotly-plot")) window.Plotly.purge(element);
       element.innerHTML = `<div class="chart-empty">Недостаточно данных для выбранных фильтров</div>`;
       return;
     }
@@ -171,7 +212,20 @@
       dragmode: "zoom"
     };
     const merged = {...base, ...layout, xaxis:{...base.xaxis, ...(layout.xaxis || {})}, yaxis:{...base.yaxis, ...(layout.yaxis || {})}};
-    Plotly.react(element, traces, merged, {responsive:true, displaylogo:false, scrollZoom:true, modeBarButtonsToRemove:["lasso2d","select2d","autoScale2d"], toImageButtonOptions:{filename:`runpulse-${id}`}});
+    const draw = async () => {
+      try {
+        await loadPlotly();
+        if (!element.isConnected || pendingPlots.get(element) !== draw) return;
+        await window.Plotly.react(element, traces, merged, {responsive:true, displaylogo:false, scrollZoom:true, modeBarButtonsToRemove:["lasso2d","select2d","autoScale2d"], toImageButtonOptions:{filename:`runpulse-${id}`}});
+      } catch (error) {
+        if (element.isConnected && pendingPlots.get(element) === draw) {
+          element.innerHTML = `<div class="chart-empty">${esc(error.message)}</div>`;
+        }
+      }
+    };
+    pendingPlots.set(element, draw);
+    if (element.classList.contains("js-plotly-plot")) draw();
+    else chartObserver.observe(element);
   }
 
   function heatmap(id, rows, title = "Доля вернувшихся") {
@@ -210,9 +264,9 @@
     loading();
     try {
       await ensureMeta();
-      if (!window.Pages || typeof window.Pages[safeRoute] !== "function") throw new Error("Страница ещё загружается");
-      await window.Pages[safeRoute]();
       if (token !== routeToken) return;
+      if (!window.Pages || typeof window.Pages[safeRoute] !== "function") throw new Error("Страница ещё загружается");
+      await window.Pages[safeRoute](() => token === routeToken);
     } catch (error) {
       if (token === routeToken) errorState(error);
     }

@@ -33,7 +33,7 @@ from dashboard.normalize import (
     team_name,
 )
 
-BUILD_VERSION = 8
+BUILD_VERSION = 9
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SOURCE = ROOT / "data" / "runc.sqlite"
 DEFAULT_CACHE = ROOT / "dashboard" / ".cache" / "dashboard.sqlite"
@@ -540,17 +540,30 @@ def _aggregate(connection: sqlite3.Connection) -> None:
         CREATE INDEX ix_club_athletes_pair ON club_athletes(club_id, athlete_id);
         CREATE INDEX ix_athlete_stats_starts ON athlete_stats(starts);
         CREATE INDEX ix_club_stats_starts ON club_stats(starts);
-
-        CREATE VIRTUAL TABLE athlete_search USING fts5(
-            name_search,
-            content = 'athletes',
-            content_rowid = 'rowid',
-            tokenize = 'trigram'
-        );
-        INSERT INTO athlete_search(rowid, name_search)
-        SELECT rowid, name_search FROM athletes;
         """
     )
+    prepare_athlete_search(connection)
+
+
+def prepare_athlete_search(connection: sqlite3.Connection) -> None:
+    """Install search indexes on both newly built and published snapshots."""
+    with connection:
+        connection.execute("BEGIN")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS ix_athlete_stats_athlete ON athlete_stats(athlete_id)"
+        )
+        if connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'athlete_search'"
+        ).fetchone() is None:
+            connection.execute(
+                """
+                CREATE VIRTUAL TABLE athlete_search USING fts5(
+                    name_search, content = 'athletes', content_rowid = 'rowid',
+                    tokenize = 'trigram'
+                )
+                """
+            )
+            connection.execute("INSERT INTO athlete_search(athlete_search) VALUES ('rebuild')")
 
 
 def main() -> None:

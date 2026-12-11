@@ -24,9 +24,10 @@
     return rows.length ? rows[rows.length - 1] : {};
   }
 
-  async function overview() {
+  async function overview(isCurrent) {
     const state = A.state.overview;
     const data = await A.api("/api/overview", A.params(state, ["from","to","kind","distance_group","city","club_metric"]));
+    if (!isCurrent()) return;
     const summary = data.summary;
     app().innerHTML = `
       <p class="page-intro">Как растёт беговое сообщество: масштаб участия, приток новых людей, география дистанций и возвращаемость. Эти показатели помогают отличать рост за счёт разовых стартов от устойчивого развития клубов.</p>
@@ -83,10 +84,12 @@
     state.id = clubs[0].id; state.name = clubs[0].name;
   }
 
-  async function club() {
+  async function club(isCurrent) {
     await ensureClub();
+    if (!isCurrent()) return;
     const state = A.state.club;
     const data = await A.api("/api/club",A.params(state,["id","from","to","kind","gender","performance_distance"]));
+    if (!isCurrent()) return;
     const summary = data.summary, latest = latestAnnual(data.annual);
     const oneYear = data.cohorts.filter(row => row.year === row.cohort + 1);
     const retention = oneYear.length ? oneYear[oneYear.length - 1].share : null;
@@ -123,7 +126,7 @@
       state.performance_distance=event.target.value;
       try {
         const updated = await A.api("/api/club",A.params(state,["id","from","to","kind","gender","performance_distance"]));
-        plotPerformance(updated.performance);
+        if (isCurrent()) plotPerformance(updated.performance);
       } catch (error) { A.toast(error.message,true); }
     });
     A.$$('[data-athlete]').forEach(row => row.addEventListener("click",() => {
@@ -156,14 +159,12 @@
   async function ensureCompare() {
     const state = A.state.compare;
     if (state.a && state.b) return;
-    if (!state.a) {
-      const preferred = await findClub("Беговой клуб НИУ ВШЭ");
-      if (preferred) { state.a = preferred.id; state.a_name = preferred.name; }
-    }
-    if (!state.b) {
-      const preferred = await findClub("ALROSA RUNNING CLUB");
-      if (preferred) { state.b = preferred.id; state.b_name = preferred.name; }
-    }
+    const [first, second] = await Promise.all([
+      state.a ? null : findClub("Беговой клуб НИУ ВШЭ"),
+      state.b ? null : findClub("ALROSA RUNNING CLUB")
+    ]);
+    if (!state.a && first) { state.a = first.id; state.a_name = first.name; }
+    if (!state.b && second) { state.b = second.id; state.b_name = second.name; }
     if (state.a && state.b) return;
     const clubs = await A.api("/api/clubs",{limit:2});
     if (clubs.length < 2) throw new Error("Для сравнения нужны два клуба");
@@ -175,10 +176,12 @@
     return rows.filter(row => row.year === row.cohort + 1).map(row => ({x:row.cohort,y:row.share,size:row.size}));
   }
 
-  async function compare() {
+  async function compare(isCurrent) {
     await ensureCompare();
+    if (!isCurrent()) return;
     const state = A.state.compare;
     const data = await A.api("/api/compare",A.params(state,["a","b","from","to","kind","performance_distance"]));
+    if (!isCurrent()) return;
     const first=data.first, second=data.second;
     const commonOptions = data.common_distances.map(key => `<option value="${key}" ${data.performance_distance === key ? "selected" : ""}>${A.labels.distances[key] || A.labels.distanceName(key)}</option>`).join("");
     app().innerHTML = `
@@ -216,7 +219,7 @@
       state.performance_distance=event.target.value;
       try {
         const updated = await A.api("/api/compare",A.params(state,["a","b","from","to","kind","performance_distance"]));
-        plotPerformance(updated.first,updated.second);
+        if (isCurrent()) plotPerformance(updated.first,updated.second);
       } catch (error) { A.toast(error.message,true); }
     });
     const plotAnnual = () => {
@@ -249,22 +252,29 @@
     const state=A.state.athlete;
     state.selected_result=resultId;
     A.$$('[data-result]').forEach(row=>row.classList.toggle("selected",Number(row.dataset.result)===Number(resultId)));
-    A.$("#splits-note").textContent="Загружаем отсечки выбранного результата…";
+    const note = A.$("#splits-note");
+    note.textContent="Загружаем отсечки выбранного результата…";
     try {
       const data=await A.api("/api/splits",{result_id:resultId});
-      if(state.selected_result!==resultId)return;
+      if(!note.isConnected || state.selected_result!==resultId)return;
       A.$("#splits-title").textContent=`Отсечки: ${data.result.race_title}`;
       A.$("#splits-note").textContent=data.splits.length?`${A.date(data.result.event_date)} · ${data.result.event_label}. Темп и накопленное время на каждой опубликованной точке; место на отсечке доступно при наведении.`:"В исходном протоколе этого результата нет отсечек. Выберите другой забег в таблице выше.";
       const rows=data.splits;
       const hasPace=rows.some(row=>row.pace_seconds);
       A.plot("athlete-splits",[{type:"bar",x:rows.map(row=>row.checkpoint),y:rows.map(row=>hasPace?row.pace_seconds:row.time_seconds),text:rows.map(row=>hasPace?A.pace(row.pace_seconds):A.time(row.time_seconds)),customdata:rows.map(row=>[A.time(row.time_seconds),row.overall_place]),marker:{color:"#8dd9bc"},hovertemplate:"%{x}<br>"+(hasPace?"Темп: %{text}<br>":"Время: %{text}<br>")+"Накопленное время: %{customdata[0]}<br>Место: %{customdata[1]}<extra></extra>"}],{xaxis:{title:"Контрольная точка"},yaxis:{title:hasPace?"Темп":"Накопленное время",...axisTicks(rows.map(row=>hasPace?row.pace_seconds:row.time_seconds).filter(Boolean),hasPace)}});
-    } catch(error) { A.$("#splits-note").textContent=error.message; A.plot("athlete-splits",[]); }
+    } catch(error) {
+      if (!note.isConnected || state.selected_result !== resultId) return;
+      note.textContent=error.message;
+      A.plot("athlete-splits",[]);
+    }
   }
 
-  async function athlete() {
+  async function athlete(isCurrent) {
     await ensureAthlete();
+    if (!isCurrent()) return;
     const state=A.state.athlete;
     const data=await A.api("/api/athlete",A.params(state,["id","from","to","distance_group"]));
+    if (!isCurrent()) return;
     const info=data.athlete, results=data.results;
     const bucketOrder=["speed","5","10","15","21.1","42.2","trail","other","unknown"];
     const distanceBuckets=bucketOrder.filter(bucket=>results.some(row=>row.distance_group===bucket&&row.finish_time_seconds&&row.kind==="run"));

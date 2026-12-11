@@ -80,41 +80,51 @@ class DashboardAPI:
     def athletes(self, search: str = "", limit: int = 30) -> list[dict]:
         limit = max(1, min(int(limit), 100))
         key = fold(search)
+        query = """
+            SELECT a.id, a.name, a.gender, a.birth_year,
+                   s.starts, s.first_year, s.last_year, c.name AS club
+            FROM {source}
+            LEFT JOIN clubs c ON c.id = s.main_club_id
+            {condition}
+            ORDER BY s.starts DESC, a.name, a.id LIMIT ?
+        """
+        ranked = "athlete_stats s CROSS JOIN athletes a ON a.id = s.athlete_id"
+        pattern = f"%{key}%"
         with self.connection() as connection:
             if not key:
-                rows = connection.execute(
-                    """
-                    SELECT a.id, a.name, a.gender, a.birth_year,
-                           s.starts, s.first_year, s.last_year, c.name AS club
-                    FROM athlete_stats s
-                    JOIN athletes a ON a.id = s.athlete_id
-                    LEFT JOIN clubs c ON c.id = s.main_club_id
-                    ORDER BY s.starts DESC, a.name LIMIT ?
-                    """,
-                    (limit,),
-                ).fetchall()
+                rows = connection.execute(query.format(source=ranked, condition=""), (limit,))
                 return [dict(row) for row in rows]
             if len(key) >= 3 and self._has_athlete_fts(connection):
-                condition = (
-                    "a.rowid IN (SELECT rowid FROM athlete_search WHERE athlete_search MATCH ?)"
-                )
-                values = ('"' + key.replace('"', '""') + '"', limit)
-            else:
-                condition = "a.rowid IN (SELECT rowid FROM athletes WHERE name_search LIKE ?)"
-                values = (f"%{key}%", limit)
+                source = """
+                    (SELECT rowid FROM athlete_search WHERE athlete_search MATCH ?) matches
+                    CROSS JOIN athletes a ON a.rowid = matches.rowid
+                    JOIN athlete_stats s ON s.athlete_id = a.id
+                """
+                phrase = '"' + key.replace('"', '""') + '"'
+                rows = connection.execute(query.format(source=source, condition=""), (phrase, limit))
+                return [dict(row) for row in rows]
+            if len(key) < 3:
+                # Short queries cannot use trigrams. Try the most active athletes first,
+                # including every tie at the cutoff so the ranking stays exact.
+                condition = """
+                    WHERE a.name_search LIKE ? AND s.starts >= COALESCE((
+                        SELECT starts FROM athlete_stats ORDER BY starts DESC LIMIT 1 OFFSET 1023
+                    ), 0)
+                """
+                rows = connection.execute(
+                    query.format(source=ranked, condition=condition), (pattern, limit)
+                ).fetchall()
+                if len(rows) == limit:
+                    return [dict(row) for row in rows]
+            # Rare short queries and snapshots without FTS can scan names first.
             rows = connection.execute(
-                f"""
-                SELECT a.id, a.name, a.gender, a.birth_year,
-                       s.starts, s.first_year, s.last_year, c.name AS club
-                FROM athletes a
-                JOIN athlete_stats s ON s.athlete_id = a.id
-                LEFT JOIN clubs c ON c.id = s.main_club_id
-                WHERE {condition}
-                ORDER BY s.starts DESC, a.name LIMIT ?
-                """,
-                values,
-            ).fetchall()
-        return [dict(row) for row in rows]
+                query.format(
+                    source="athletes a CROSS JOIN athlete_stats s ON s.athlete_id = a.id",
+                    condition="WHERE a.name_search LIKE ?",
+                ),
+                (pattern, limit),
+            )
+            return [dict(row) for row in rows]
 
     @staticmethod
     def _has_athlete_fts(connection: sqlite3.Connection) -> bool:
