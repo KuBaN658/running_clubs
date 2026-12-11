@@ -10,6 +10,7 @@ from pathlib import Path
 from dashboard.api import DashboardAPI
 from dashboard.build import build_dashboard, needs_build
 from dashboard.server import DashboardServer, Handler
+from dashboard.splits import race_segments
 from dashboard.normalize import (
     ClubNormalizer,
     base_category,
@@ -81,6 +82,37 @@ class NormalizationTests(unittest.TestCase):
                 birth_date_interval("2025-06-15", 25),
             )
         )
+
+
+class RaceSegmentTests(unittest.TestCase):
+    def test_marathon_keeps_40_km_and_adds_finish_from_result(self) -> None:
+        rows = [
+            {"checkpoint": "35KM", "time_seconds": 6300, "overall_place": 10},
+            {"checkpoint": "40,00 км", "time_seconds": 7300, "overall_place": 12},
+        ]
+        segments = race_segments(rows, 42.195, 7800, 14)
+        self.assertEqual(segments[-2], {
+            "start_km": 35, "end_km": 40, "time_seconds": 1000,
+            "pace_seconds": 200, "overall_place": 12,
+        })
+        self.assertEqual(segments[-1]["start_km"], 40)
+        self.assertEqual(segments[-1]["end_km"], 42.195)
+        self.assertEqual(segments[-1]["time_seconds"], 500)
+        self.assertAlmostEqual(segments[-1]["pace_seconds"], 500 / 2.195)
+        self.assertEqual(segments[-1]["overall_place"], 14)
+        self.assertEqual(race_segments(rows[:1], 42.195, 7800, 14)[-1]["start_km"], 35)
+
+    def test_explicit_finish_and_results_without_finish(self) -> None:
+        rows = [
+            {"checkpoint": "5K", "time_seconds": 1500, "overall_place": None},
+            {"checkpoint": "Full Course", "time_seconds": 3200, "overall_place": 10},
+        ]
+        segments = race_segments(rows, 10, 3150, 9)
+        self.assertEqual([segment["time_seconds"] for segment in segments], [1500, 1700])
+        self.assertEqual([segment["pace_seconds"] for segment in segments], [300, 340])
+        self.assertEqual(segments[-1]["overall_place"], 10)
+        self.assertEqual(len(race_segments(rows[:1], 10, None, None)), 1)
+        self.assertEqual(race_segments([], 10, 3150, 9), [])
 
 
 class DashboardBuildTests(unittest.TestCase):

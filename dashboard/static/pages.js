@@ -258,10 +258,34 @@
       const data=await A.api("/api/splits",{result_id:resultId});
       if(!note.isConnected || state.selected_result!==resultId)return;
       A.$("#splits-title").textContent=`Отсечки: ${data.result.race_title}`;
-      A.$("#splits-note").textContent=data.splits.length?`${A.date(data.result.event_date)} · ${data.result.event_label}. Темп и накопленное время на каждой опубликованной точке; место на отсечке доступно при наведении.`:"В исходном протоколе этого результата нет отсечек. Выберите другой забег в таблице выше.";
       const rows=data.splits;
-      const hasPace=rows.some(row=>row.pace_seconds);
-      A.plot("athlete-splits",[{type:"bar",x:rows.map(row=>row.checkpoint),y:rows.map(row=>hasPace?row.pace_seconds:row.time_seconds),text:rows.map(row=>hasPace?A.pace(row.pace_seconds):A.time(row.time_seconds)),customdata:rows.map(row=>[A.time(row.time_seconds),row.overall_place]),marker:{color:"#8dd9bc"},hovertemplate:"%{x}<br>"+(hasPace?"Темп: %{text}<br>":"Время: %{text}<br>")+"Накопленное время: %{customdata[0]}<br>Место: %{customdata[1]}<extra></extra>"}],{xaxis:{title:"Контрольная точка"},yaxis:{title:hasPace?"Темп":"Накопленное время",...axisTicks(rows.map(row=>hasPace?row.pace_seconds:row.time_seconds).filter(Boolean),hasPace)}});
+      note.textContent=rows.length
+        ? `${A.date(data.result.event_date)} · ${data.result.event_label}. При наведении видны время на отрезке, средний темп и место на его конце.`
+        : "Для этого результата нет отсечек с известными расстоянием и временем.";
+      if (!rows.length) {
+        A.plot("athlete-splits",[]);
+        return;
+      }
+      const km = new Intl.NumberFormat("ru-RU", {maximumFractionDigits:3});
+      const formatKm = value => km.format(value === 42.195 ? 42.2 : value === 21.0975 ? 21.1 : value);
+      const paces = rows.map(row => row.pace_seconds);
+      const min = Math.min(...paces), max = Math.max(...paces);
+      const padding = Math.max(3, (max - min) * 0.15);
+      const lower = Math.max(0, Math.floor(min - padding));
+      const upper = Math.ceil(max + padding);
+      const {tickvals, ticktext} = axisTicks([lower, upper]);
+      A.plot("athlete-splits", [{
+        type:"bar",
+        x:rows.map(row => `${formatKm(row.start_km)}–${formatKm(row.end_km)}`),
+        y:paces.map(pace => pace - lower),
+        base:lower,
+        customdata:rows.map(row => [A.pace(row.pace_seconds), A.time(row.time_seconds), row.overall_place ?? "—"]),
+        marker:{color:"#8dd9bc"},
+        hovertemplate:"%{x} км<br>Темп: %{customdata[0]}<br>Время: %{customdata[1]}<br>Место: %{customdata[2]}<extra></extra>"
+      }], {
+        xaxis:{title:"Отрезок, км", type:"category", automargin:true},
+        yaxis:{title:"Темп, мин/км", range:[lower, upper], fixedrange:true, tickvals, ticktext, automargin:true}
+      });
     } catch(error) {
       if (!note.isConnected || state.selected_result !== resultId) return;
       note.textContent=error.message;

@@ -10,6 +10,7 @@ from typing import Iterator
 from dashboard.build import DEFAULT_CACHE, DEFAULT_SOURCE
 from dashboard.normalize import distance_display, fold
 from dashboard.precompute import unpack_numbers
+from dashboard.splits import race_segments
 
 AGE_BANDS = ["under_18", "18_24", "25_34", "35_44", "45_54", "55_64", "65_plus", "unknown"]
 DISTANCE_GROUPS = ["speed", "5", "10", "15", "21.1", "42.2", "trail", "other", "unknown"]
@@ -613,7 +614,8 @@ class DashboardAPI:
         with self.connection() as connection:
             result = connection.execute(
                 """
-                SELECT s.result_id, s.race_title, s.event_label, s.event_date, s.name
+                SELECT s.result_id, s.race_title, s.event_label, s.event_date, s.name,
+                       s.distance_km, s.finish_time_seconds, s.overall_place
                 FROM starts s WHERE s.result_id = ?
                 """,
                 (result_id,),
@@ -625,15 +627,20 @@ class DashboardAPI:
         try:
             rows = connection.execute(
                 """
-                SELECT checkpoint, checkpoint_order, time_seconds, pace_seconds,
-                       overall_place, gender_place, age_group_place
+                SELECT checkpoint, time_seconds, overall_place
                 FROM splits WHERE result_id = ? ORDER BY checkpoint_order, id
                 """,
                 (result_id,),
             ).fetchall()
         finally:
             connection.close()
-        return {"result": dict(result), "splits": [dict(row) for row in rows]}
+        return {
+            "result": dict(result),
+            "splits": race_segments(
+                [dict(row) for row in rows], result["distance_km"],
+                result["finish_time_seconds"], result["overall_place"],
+            ),
+        }
 
     def _period(self, params: dict) -> tuple[int, int]:
         current = self.meta()["max_year"]
