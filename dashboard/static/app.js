@@ -188,7 +188,7 @@
     return plotlyPromise;
   }
 
-  function plot(id, traces, layout = {}) {
+  function plot(id, traces, layout = {}, onClick) {
     const element = document.getElementById(id);
     if (!element) return;
     const hasData = traces.some(trace => (trace.x && trace.x.length) || (trace.y && trace.y.length) || (trace.z && trace.z.length));
@@ -217,6 +217,10 @@
         await loadPlotly();
         if (!element.isConnected || pendingPlots.get(element) !== draw) return;
         await window.Plotly.react(element, traces, merged, {responsive:true, displaylogo:false, scrollZoom:true, modeBarButtonsToRemove:["lasso2d","select2d","autoScale2d"], toImageButtonOptions:{filename:`runpulse-${id}`}});
+        if (onClick && element.isConnected && pendingPlots.get(element) === draw) {
+          element.removeListener("plotly_click", onClick);
+          element.on("plotly_click", onClick);
+        }
       } catch (error) {
         if (element.isConnected && pendingPlots.get(element) === draw) {
           element.innerHTML = `<div class="chart-empty">${esc(error.message)}</div>`;
