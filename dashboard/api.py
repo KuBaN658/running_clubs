@@ -25,6 +25,9 @@ class DashboardAPI:
     def connection(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(f"file:{self.cache.resolve()}?mode=ro", uri=True)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA cache_size = -32768")
+        connection.execute("PRAGMA temp_store = MEMORY")
+        connection.execute("PRAGMA mmap_size = 134217728")
         try:
             yield connection
         finally:
@@ -78,19 +81,49 @@ class DashboardAPI:
         limit = max(1, min(int(limit), 100))
         key = fold(search)
         with self.connection() as connection:
+            if not key:
+                rows = connection.execute(
+                    """
+                    SELECT a.id, a.name, a.gender, a.birth_year,
+                           s.starts, s.first_year, s.last_year, c.name AS club
+                    FROM athlete_stats s
+                    JOIN athletes a ON a.id = s.athlete_id
+                    LEFT JOIN clubs c ON c.id = s.main_club_id
+                    ORDER BY s.starts DESC, a.name LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+                return [dict(row) for row in rows]
+            if len(key) >= 3 and self._has_athlete_fts(connection):
+                condition = (
+                    "a.rowid IN (SELECT rowid FROM athlete_search WHERE athlete_search MATCH ?)"
+                )
+                values = ('"' + key.replace('"', '""') + '"', limit)
+            else:
+                condition = "a.rowid IN (SELECT rowid FROM athletes WHERE name_search LIKE ?)"
+                values = (f"%{key}%", limit)
             rows = connection.execute(
-                """
+                f"""
                 SELECT a.id, a.name, a.gender, a.birth_year,
                        s.starts, s.first_year, s.last_year, c.name AS club
                 FROM athletes a
                 JOIN athlete_stats s ON s.athlete_id = a.id
                 LEFT JOIN clubs c ON c.id = s.main_club_id
-                WHERE (? = '' OR a.name_search LIKE ?)
+                WHERE {condition}
                 ORDER BY s.starts DESC, a.name LIMIT ?
                 """,
-                (key, f"%{key}%", limit),
+                values,
             ).fetchall()
         return [dict(row) for row in rows]
+
+    @staticmethod
+    def _has_athlete_fts(connection: sqlite3.Connection) -> bool:
+        return (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'athlete_search'"
+            ).fetchone()
+            is not None
+        )
 
     def overview(self, params: dict) -> dict:
         start, end = self._period(params)

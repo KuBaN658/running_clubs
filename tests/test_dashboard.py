@@ -217,7 +217,55 @@ class DashboardBuildTests(unittest.TestCase):
                 api.club(club_id, {"from": "2026", "to": "2026", "gender": "M"})["summary"]["starts"],
                 0,
             )
+            self.assertEqual(api.athletes("баранова")[0]["name"], "Баранова Анна")
+            self.assertEqual(api.athletes("бар")[0]["name"], "Баранова Анна")
+            self.assertEqual(api.athletes("б")[0]["name"], "Баранова Анна")
+            self.assertEqual(
+                api.athletes("баранова"),
+                [row for row in api.athletes("") if row["name"] == "Баранова Анна"],
+            )
+            self.assertEqual(api.athletes("нет такого"), [])
 
+    def test_athlete_search_handles_quotes_and_many_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / "cache.sqlite"
+            connection = sqlite3.connect(cache)
+            connection.executescript(
+                """
+                CREATE TABLE clubs (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+                CREATE TABLE athletes (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, name_search TEXT NOT NULL,
+                    gender TEXT, birth_year INTEGER
+                );
+                CREATE TABLE athlete_stats (
+                    athlete_id TEXT PRIMARY KEY, starts INTEGER,
+                    first_year INTEGER, last_year INTEGER, main_club_id TEXT
+                );
+                CREATE VIRTUAL TABLE athlete_search USING fts5(
+                    name_search, content='athletes', content_rowid='rowid', tokenize='trigram'
+                );
+                """
+            )
+            total = connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) + 100
+            connection.executemany(
+                "INSERT INTO athletes (id, name, name_search, gender, birth_year) VALUES (?, ?, ?, 'F', 1990)",
+                [(f"a{i}", f"Тестова Анна {i:05d}", f"тестова анна {i:05d}") for i in range(total)],
+            )
+            connection.executemany(
+                "INSERT INTO athlete_stats (athlete_id, starts, first_year, last_year) VALUES (?, 1, 2026, 2026)",
+                [(f"a{i}",) for i in range(total)],
+            )
+            connection.execute(
+                "INSERT INTO athlete_search(rowid, name_search) SELECT rowid, name_search FROM athletes"
+            )
+            connection.commit()
+            connection.close()
+
+            api = DashboardAPI(Path(folder) / "missing.sqlite", cache)
+            matches = api.athletes("тестова")
+            self.assertEqual(len(matches), 30)
+            self.assertEqual(matches[0]["name"], "Тестова Анна 00000")
+            self.assertEqual(api.athletes('тестова"'), [])
 
     def test_club_top_events_sums_athletes_across_years(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

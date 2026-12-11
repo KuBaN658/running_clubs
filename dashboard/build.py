@@ -33,7 +33,7 @@ from dashboard.normalize import (
     team_name,
 )
 
-BUILD_VERSION = 7
+BUILD_VERSION = 8
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SOURCE = ROOT / "data" / "runc.sqlite"
 DEFAULT_CACHE = ROOT / "dashboard" / ".cache" / "dashboard.sqlite"
@@ -540,6 +540,15 @@ def _aggregate(connection: sqlite3.Connection) -> None:
         CREATE INDEX ix_club_athletes_pair ON club_athletes(club_id, athlete_id);
         CREATE INDEX ix_athlete_stats_starts ON athlete_stats(starts);
         CREATE INDEX ix_club_stats_starts ON club_stats(starts);
+
+        CREATE VIRTUAL TABLE athlete_search USING fts5(
+            name_search,
+            content = 'athletes',
+            content_rowid = 'rowid',
+            tokenize = 'trigram'
+        );
+        INSERT INTO athlete_search(rowid, name_search)
+        SELECT rowid, name_search FROM athletes;
         """
     )
 
