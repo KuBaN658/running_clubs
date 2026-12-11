@@ -13,4 +13,10 @@ wheels/
 # Scraped results
 data/
 
+# Local analysis scripts and scratch output
+compare.py
+final.py
+missing_kit.py
+result.txt
+
 .DS_Store

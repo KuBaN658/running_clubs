@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import json
 import mimetypes
+import os
+import secrets
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,15 +21,27 @@ BUILD_LOCK = threading.Lock()
 
 
 class DashboardServer(ThreadingHTTPServer):
-    def __init__(self, address, handler, api: DashboardAPI) -> None:
+    def __init__(
+        self,
+        address,
+        handler,
+        api: DashboardAPI,
+        *,
+        readonly: bool = False,
+        auth: tuple[str, str] | None = None,
+    ) -> None:
         super().__init__(address, handler)
         self.api = api
+        self.readonly = readonly
+        self.auth = auth
 
 
 class Handler(BaseHTTPRequestHandler):
     server: DashboardServer
 
     def do_GET(self) -> None:
+        if not self._authorized():
+            return
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/"):
             self._api(parsed.path, parse_qs(parsed.query))
@@ -33,9 +49,14 @@ class Handler(BaseHTTPRequestHandler):
             self._static(parsed.path)
 
     def do_POST(self) -> None:
+        if not self._authorized():
+            return
         parsed = urlparse(self.path)
         if parsed.path != "/api/refresh":
             self._json({"error": "Маршрут не найден"}, 404)
+            return
+        if self.server.readonly:
+            self._json({"error": "Обновление витрины отключено на этом сервере"}, 403)
             return
         try:
             with BUILD_LOCK:
@@ -110,6 +131,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
+    def _authorized(self) -> bool:
+        if self.server.auth is None:
+            return True
+        header = self.headers.get("Authorization", "")
+        try:
+            scheme, credentials = header.split(" ", 1)
+            decoded = base64.b64decode(credentials, validate=True).decode("utf-8")
+            user, password = decoded.split(":", 1)
+        except (ValueError, UnicodeDecodeError, binascii.Error):
+            self._unauthorized()
+            return False
+        expected_user, expected_password = self.server.auth
+        user_ok = secrets.compare_digest(user.encode("utf-8"), expected_user.encode("utf-8"))
+        password_ok = secrets.compare_digest(password.encode("utf-8"), expected_password.encode("utf-8"))
+        if user_ok and password_ok:
+            return True
+        self._unauthorized()
+        return False
+
+    def _unauthorized(self) -> None:
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="RUNPULSE", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def log_message(self, format: str, *args) -> None:
         if args and isinstance(args[0], str) and args[0].startswith("GET /api/"):
             return
@@ -123,17 +169,40 @@ class Handler(BaseHTTPRequestHandler):
         return value
 
 
+def _auth_from_env() -> tuple[str, str] | None:
+    user = os.environ.get("DASHBOARD_USER")
+    password = os.environ.get("DASHBOARD_PASSWORD")
+    if not user and not password:
+        return None
+    if not user or not password:
+        raise SystemExit("Нужно задать обе переменные: DASHBOARD_USER и DASHBOARD_PASSWORD")
+    return user, password
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Локальный сайт аналитики беговых клубов")
     parser.add_argument("--db", type=Path, default=DEFAULT_SOURCE, help="Исходная SQLite-база")
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="Аналитическая витрина")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     parser.add_argument("--open", action="store_true", help="Открыть сайт в браузере")
+    parser.add_argument(
+        "--readonly",
+        action="store_true",
+        default=os.environ.get("DASHBOARD_READONLY", "").lower() in {"1", "true", "yes"},
+        help="Не перестраивать витрину и отключить /api/refresh",
+    )
     args = parser.parse_args()
-    with BUILD_LOCK:
-        build_dashboard(args.db, args.cache)
-    server = DashboardServer((args.host, args.port), Handler, DashboardAPI(args.db, args.cache))
+    if not (args.readonly and args.cache.exists()):
+        with BUILD_LOCK:
+            build_dashboard(args.db, args.cache)
+    server = DashboardServer(
+        (args.host, args.port),
+        Handler,
+        DashboardAPI(args.db, args.cache),
+        readonly=args.readonly,
+        auth=_auth_from_env(),
+    )
     url = f"http://{args.host}:{args.port}"
     print(f"Дашборд запущен: {url}", flush=True)
     if args.open:

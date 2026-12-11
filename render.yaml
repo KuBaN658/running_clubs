@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: runpulse
+    runtime: docker
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/meta

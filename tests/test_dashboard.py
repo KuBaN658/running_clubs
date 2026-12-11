@@ -1,11 +1,15 @@
+import base64
+import http.client
 import sqlite3
 import tempfile
+import threading
 import unittest
 from datetime import date
 from pathlib import Path
 
 from dashboard.api import DashboardAPI
 from dashboard.build import build_dashboard, needs_build
+from dashboard.server import DashboardServer, Handler
 from dashboard.normalize import (
     ClubNormalizer,
     base_category,
@@ -434,6 +438,75 @@ class DashboardBuildTests(unittest.TestCase):
             stored.close()
             self.assertEqual(ids[later], ids[fast])
             self.assertNotEqual(ids[later], ids[slow])
+
+
+class ServerModeTests(unittest.TestCase):
+    def _request(self, server: DashboardServer, method: str, path: str, auth: str | None = None):
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port)
+        headers = {"Authorization": auth} if auth else {}
+        connection.request(method, path, headers=headers)
+        response = connection.getresponse()
+        body = response.read()
+        connection.close()
+        thread.join()
+        return response, body
+
+    @staticmethod
+    def _basic(user: str, password: str) -> str:
+        token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+        return f"Basic {token}"
+
+    def test_readonly_and_basic_auth(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / "cache.sqlite"
+            connection = sqlite3.connect(cache)
+            connection.executescript(
+                """
+                CREATE TABLE clubs (id TEXT PRIMARY KEY, name TEXT NOT NULL, name_search TEXT NOT NULL);
+                CREATE TABLE club_stats (
+                    club_id TEXT PRIMARY KEY, starts INTEGER, athletes INTEGER,
+                    first_year INTEGER, last_year INTEGER
+                );
+                INSERT INTO clubs VALUES ('c1', 'Runlab', 'runlab');
+                INSERT INTO club_stats VALUES ('c1', 1, 1, 2026, 2026);
+                """
+            )
+            connection.close()
+            api = DashboardAPI(Path(folder) / "missing.sqlite", cache)
+            auth = ("admin", "пароль")
+            server = DashboardServer(("127.0.0.1", 0), Handler, api, readonly=True, auth=auth)
+            self.addCleanup(server.server_close)
+
+            response, _ = self._request(server, "GET", "/")
+            self.assertEqual(response.status, 401)
+            self.assertIn("Basic", response.getheader("WWW-Authenticate"))
+            response, _ = self._request(server, "GET", "/", self._basic("admin", "wrong"))
+            self.assertEqual(response.status, 401)
+
+            response, _ = self._request(server, "GET", "/", self._basic("admin", "пароль"))
+            self.assertEqual(response.status, 200)
+            response, body = self._request(
+                server, "GET", "/api/clubs?search=runlab", self._basic("admin", "пароль")
+            )
+            self.assertEqual(response.status, 200)
+            self.assertEqual(body.decode("utf-8"), '[{"id": "c1", "name": "Runlab", "starts": 1, "athletes": 1, "first_year": 2026, "last_year": 2026}]')
+
+            response, body = self._request(server, "POST", "/api/refresh", self._basic("admin", "пароль"))
+            self.assertEqual(response.status, 403)
+            self.assertIn("отключено", body.decode("utf-8"))
+
+    def test_open_mode_without_auth(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / "cache.sqlite"
+            sqlite3.connect(cache).close()
+            api = DashboardAPI(Path(folder) / "missing.sqlite", cache)
+            server = DashboardServer(("127.0.0.1", 0), Handler, api)
+            self.addCleanup(server.server_close)
+
+            response, _ = self._request(server, "GET", "/")
+            self.assertEqual(response.status, 200)
 
 
 if __name__ == "__main__":

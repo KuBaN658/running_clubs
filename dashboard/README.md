@@ -18,6 +18,8 @@ uv run python -m dashboard.server --open
 uv run python -m dashboard.server --port 8766 --open
 ```
 
+Режим только для чтения (`--readonly` или `DASHBOARD_READONLY=1`) не перестраивает существующую витрину при старте и отклоняет `POST /api/refresh`. Переменные окружения `DASHBOARD_USER` и `DASHBOARD_PASSWORD` включают Basic-авторизацию для всех страниц и API. Публикация на Hugging Face Spaces описана в корневом `README.md`.
+
 ## Обновление после парсера или Excel
 
 1. Добавьте новые протоколы обычным способом:
